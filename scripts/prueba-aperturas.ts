@@ -235,8 +235,18 @@ function velaM5(isoUtc: string, symbol: string, h: number, l: number) {
   const dias = ['19', '20', '21', '22', '23'];
   const rangos = [10, 20, 30, 40, 500];
 
-  for (let i = 0; i < dias.length; i++)
-    vela(`2026-01-${dias[i]}T14:30:00Z`, S, 1000 + (rangos[i] as number), 1000);
+  // Enero: Nueva York va en UTC-5, asi que las 09:30 NY son las 14:30 UTC.
+  // La sesion se graba ENTERA -- 18 tramos de cinco minutos -- porque si no
+  // ya no entra en la mediana: la primera vela lleva el rango del dia y las
+  // demas van dentro, solo para rellenar la cobertura.
+  for (let i = 0; i < dias.length; i++) {
+    for (let k = 0; k < 18; k++) {
+      const h = 14 + Math.floor((30 + k * 5) / 60);
+      const m = (30 + k * 5) % 60;
+      const alto = k === 0 ? 1000 + (rangos[i] as number) : 1000;
+      vela(`2026-01-${dias[i]}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00Z`, S, alto, 1000);
+    }
+  }
 
   const v = vistaAperturas('2026-01-19');
   const r = v.resumen.find((x) => x.nombre === 'NY_AM');
@@ -245,9 +255,9 @@ function velaM5(isoUtc: string, symbol: string, h: number, l: number) {
   check('  y usa la MEDIANA (120), no el promedio (480)', r?.mediana === 120, String(r?.mediana));
   check('  el P85 queda por encima', (r?.p85 ?? 0) > (r?.mediana ?? 0), `${r?.p85} contra ${r?.mediana}`);
 
-  // Con una sola vela de quince minutos, NY AM cubre 3 huecos de los 18 que
-  // tiene completa: incompleta los cinco dias.
-  check('se cuentan los dias incompletos', (r?.incompletos ?? 0) === 5, String(r?.incompletos));
+  // Las cinco estan grabadas enteras, asi que ninguna queda fuera: el contador
+  // de incompletas tiene que estar a cero. Es el contraste de la seccion 13.
+  check('y ninguna de las cinco queda fuera por incompleta', (r?.incompletos ?? 0) === 0, String(r?.incompletos));
 }
 
 // ---------------------------------------------------------------------------
@@ -435,6 +445,50 @@ function velaM5(isoUtc: string, symbol: string, h: number, l: number) {
   const conNueva = JSON.stringify(vistaAperturas());
   olvidarCacheAperturas();
   check('  y al aparecer una jornada nueva', conNueva === JSON.stringify(vistaAperturas()));
+}
+
+// ---------------------------------------------------------------------------
+// 13. UNA SESION A MEDIO GRABAR NO ENTRA EN SU MEDIANA
+// ---------------------------------------------------------------------------
+// Es lo que hacia que el "normal" del diario saliera la mitad que el del
+// indicador. El diario solo tiene velas con Quantower abierto, asi que una
+// jornada en la que se cerro pronto deja la sesion a medias, y su recorrido
+// es menor por fuerza: no es que el mercado se moviera poco, es que no se
+// miro. Metiendolas en la mediana, el normal baja y el uso sale inflado.
+{
+  const S = 'MNQH26';
+
+  // Diez jornadas de NY AM grabadas ENTERAS (18 tramos de 5 min = 6 velas de
+  // quince), todas de 200 puntos = 800 ticks.
+  for (let d = 0; d < 10; d++) {
+    const dia = String(5 + d).padStart(2, '0');
+    // Abril: Nueva York va en UTC-4, asi que las 09:30 NY son las 13:30 UTC.
+    for (let k = 0; k < 6; k++) {
+      const h = 13 + Math.floor((30 + k * 15) / 60);
+      const m = (30 + k * 15) % 60;
+      vela(`2026-04-${dia}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00Z`, S, 1200, 1000);
+    }
+  }
+
+  // Y diez jornadas a MEDIAS: una sola vela de quince minutos, con un
+  // recorrido pequenio porque solo se grabo ese rato.
+  for (let d = 0; d < 10; d++) {
+    const dia = String(15 + d).padStart(2, '0');
+    vela(`2026-04-${dia}T13:30:00Z`, S, 1030, 1000);
+  }
+
+  const v = vistaAperturas('2026-04-01');
+  const r = v.resumen.find((x) => x.nombre === 'NY_AM');
+
+  check('solo cuentan las jornadas grabadas enteras', r?.dias === 10, String(r?.dias));
+  // `incompletos` cuenta las de toda la ventana, asi que aqui se pide "al
+  // menos las diez": otras secciones dejan sus propias jornadas a medias.
+  check('  y las medias se descartan y se cuentan aparte', (r?.incompletos ?? 0) >= 10, String(r?.incompletos));
+
+  // La prueba de fondo: la mediana es la de las enteras (800), no una mezcla
+  // con las de 120 ticks, que habria dado algo entre medias.
+  check('el normal sale de las enteras: 800 ticks', r?.mediana === 800, String(r?.mediana));
+  check('  y NO se hunde por las medias (habria dado ~460)', (r?.mediana ?? 0) > 700, String(r?.mediana));
 }
 
 console.log(`\n${ok} OK / ${fallo} FALLO`);

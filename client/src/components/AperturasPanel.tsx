@@ -261,6 +261,11 @@ function DeDondeSaleElCien({
       mediana no se mueve por un dia suelto. Es el mismo criterio que usa el Uso del indicador en
       Quantower, asi que las dos cifras son comparables.
       <br />
+      <b>Solo entran las jornadas grabadas enteras.</b> El diario solo tiene velas con Quantower
+      abierto, asi que una sesion que se grabo a medias tiene por fuerza menos recorrido: no es
+      que el mercado se moviera poco, es que no se miro. Esas quedan fuera del normal (se exige
+      el 90% de la ventana cubierta) y se cuentan aparte, en ambar, en la columna de dias.
+      <br />
       Cada sesion tiene su propio normal: pasa el raton por una cifra y dice sobre cuantas
       jornadas esta calculada.
     </div>
@@ -498,7 +503,8 @@ export default function AperturasPanel() {
               <div className="note" style={{ marginTop: 8, lineHeight: 1.5 }}>
                 Pulsa un dia del calendario para ver su reparto. En la columna de dias, el numero en
                 ambar son jornadas en las que esa sesion llego incompleta: el recorrido de esas sale
-                corto por falta de velas, no porque el mercado se moviera poco.
+                corto por falta de velas, no porque el mercado se moviera poco, asi que NO entran en
+                el normal.
               </div>
             </>
           )}

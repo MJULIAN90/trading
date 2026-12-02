@@ -65,6 +65,14 @@ import { normalizeSymbol } from './bars.js';
  */
 export const HUECO_MS = 300_000;
 
+/**
+ * Tramos de cinco minutos de una jornada entera de futuros.
+ *
+ * 23 horas: de las 18:00 de Nueva York a las 17:00 del dia siguiente, con la
+ * hora de pausa del CME fuera.
+ */
+export const HUECOS_JORNADA = 276;
+
 /** Las cinco killzones mas lo que pasa fuera de ellas. */
 export const FILAS: Array<SessionName> = [...SESSIONS.map((s) => s.name), 'OUTSIDE'];
 
@@ -102,7 +110,11 @@ export interface ResumenSesion {
   p85: number | null;
   /** Reparto tipico: que parte de la jornada se lleva, en el dia mediano. */
   pctMediano: number | null;
-  /** Dias en los que esta sesion llego incompleta. */
+  /**
+   * Jornadas con datos de esta sesion que se DESCARTARON por estar a medio
+   * grabar. No entran en la mediana: un recorrido medido sobre media sesion
+   * la tiraria hacia abajo.
+   */
   incompletos: number;
 }
 
@@ -443,6 +455,32 @@ export function vistaAperturas(desde?: string): VistaAperturas {
       const s = j.dia.sesiones[nombre];
       if (!s || s.ticks === null) continue;
 
+      // UNA SESION A MEDIO GRABAR NO ENTRA EN SU PROPIA MEDIANA.
+      //
+      // Esto estaba mal y se notaba al comparar con el indicador. El diario
+      // solo tiene velas mientras Quantower esta abierto, asi que una jornada
+      // en la que se cerro a media noche deja ASIA con veinte de sus cuarenta
+      // y ocho tramos. El recorrido de esos veinte minutos es, por fuerza,
+      // menor que el de la sesion entera: no es que el mercado se moviera
+      // poco, es que no se miro.
+      //
+      // Metiendo esas medias sesiones en la mediana, el "normal" sale bajo y
+      // el uso sale inflado. Con los datos de diciembre de 2026, el normal de
+      // ASIA daba 660 ticks aqui y unos 1.160 en el indicador -- casi el
+      // doble -- y toda la diferencia era esto.
+      //
+      // El 90% y no el 100%: pedir la sesion perfecta descartaria dias buenos
+      // por un hueco de cinco minutos en la reconexion del proveedor.
+      const completa = s.esperados === null
+        // FUERA no tiene ventana fija, asi que se juzga por la jornada entera.
+        ? j.dia.cubierto >= HUECOS_JORNADA * 0.9
+        : s.cubierto >= s.esperados * 0.9;
+
+      if (!completa) {
+        incompletos.set(nombre, (incompletos.get(nombre) ?? 0) + 1);
+        continue;
+      }
+
       const acum = porSesion.get(nombre);
       if (acum) acum.push(s.ticks); else porSesion.set(nombre, [s.ticks]);
 
@@ -450,12 +488,6 @@ export function vistaAperturas(desde?: string): VistaAperturas {
         const ap = pctPorSesion.get(nombre);
         if (ap) ap.push(s.pct); else pctPorSesion.set(nombre, [s.pct]);
       }
-
-      // Incompleta a partir de un cuarto de hueco: por debajo de eso el
-      // recorrido que se ensena sale corto por falta de datos, no porque el
-      // mercado se moviera poco, y esas dos cosas no se pueden confundir.
-      if (s.esperados !== null && s.cubierto < s.esperados * 0.75)
-        incompletos.set(nombre, (incompletos.get(nombre) ?? 0) + 1);
     }
   }
 
