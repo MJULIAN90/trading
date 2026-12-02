@@ -21,9 +21,11 @@ import { SettingsPanel } from './components/SettingsPanel';
 import { date, dateTime, num, pct, sessionLabel, setClock, setMarketOffset, signClass, signedUsd, ticks, usd } from './format';
 import { TodayBand } from './components/TodayBand';
 import { useSort } from './sortable';
+import { useSticky } from './sticky';
 import { AlignmentPanel } from './components/AlignmentPanel';
 import { Boundary } from './components/Boundary';
 import YahooPanel from './components/YahooPanel';
+import AperturasPanel from './components/AperturasPanel';
 import { EarningsStrip } from './components/EarningsStrip';
 import { ScalperPanel } from './components/ScalperPanel';
 import { ReportPanel } from './components/ReportPanel';
@@ -259,6 +261,7 @@ type Tab =
   | 'cuando'
   | 'conducta'
   | 'scalper'
+  | 'aperturas'
   | 'costes'
   | 'ajustes';
 
@@ -296,6 +299,9 @@ const SECCIONES: Seccion[] = [
       { id: 'cuando', label: 'Horarios' },
       { id: 'conducta', label: 'Disciplina' },
       { id: 'scalper', label: 'Scalper' },
+      // Aperturas va DETRAS de las que ya habia: las pestanas se recuerdan por
+      // posicion, y meter una nueva en medio mueve todas las demas bajo la mano.
+      { id: 'aperturas', label: 'Aperturas' },
       { id: 'costes', label: 'Costes y recorrido' },
     ],
   },
@@ -381,6 +387,7 @@ export default function App() {
   // La seccion vive tambien en la URL (`#informe`): recargar devuelve donde
   // estabas en vez de a Resumen, y se puede guardar un marcador.
   const [tab, setTab] = useState<Tab>(() => tabDeLaUrl() ?? 'resumen');
+  const [menuPlegado, setMenuPlegado] = useSticky<boolean>('menuPlegado', false, (v) => typeof v === 'boolean');
   const [data, setData] = useState<Dashboard | null>(null);
   const [live, setLive] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
@@ -498,12 +505,27 @@ export default function App() {
 
   return (
     <div className="app">
-      <aside className="barra-lateral">
-        {/* El logo es la cabecera: ocupa el sitio del antiguo h1 "Diario de
-            trading". Lleva `alt` con el nombre por si la imagen no carga. */}
-        <img className="logo" src="/greenspot.png" alt="Greenspot" />
+      <aside className={`barra-lateral${menuPlegado ? ' plegada' : ''}`}>
+        {/* Plegar el menu: se queda una tira con el icono y este boton, y el
+            sitio va al contenido, que es donde estan el grafico y las cifras.
+            Se recuerda en el navegador. */}
+        <button
+          className="plegar-menu"
+          onClick={() => setMenuPlegado(!menuPlegado)}
+          title={menuPlegado ? 'Desplegar el menu' : 'Plegar el menu'}
+          aria-label={menuPlegado ? 'Desplegar el menu' : 'Plegar el menu'}
+        >
+          {menuPlegado ? '»' : '«'}
+        </button>
 
-        <nav>
+        {/* El logo es la cabecera: ocupa el sitio del antiguo h1 "Diario de
+            trading". Lleva `alt` con el nombre por si la imagen no carga.
+            Plegado, solo el icono. */}
+        {menuPlegado
+          ? <img className="logo-icono" src="/icono.png" alt="Greenspot" />
+          : <img className="logo" src="/greenspot.png" alt="Greenspot" />}
+
+        {!menuPlegado && <nav>
           {SECCIONES.map((sec, i) => (
             <div className="grupo" key={sec.grupo ?? `suelto-${i}`}>
               {sec.grupo && <div className="grupo-k">{sec.grupo}</div>}
@@ -522,7 +544,7 @@ export default function App() {
               ))}
             </div>
           ))}
-        </nav>
+        </nav>}
       </aside>
 
       <main>
@@ -773,6 +795,14 @@ export default function App() {
           {tab === 'informe' && <ReportPanel query={qs(filters)} />}
 
           {tab === 'scalper' && <ScalperPanel filters={filters} />}
+
+          {/* Sin `filters`: esto es mercado, no operativa. Filtrarlo por las
+              operaciones del diario cambiaria lo que mide. */}
+          {tab === 'aperturas' && (
+            <Boundary nombre="Aperturas">
+              <AperturasPanel />
+            </Boundary>
+          )}
 
           {tab === 'costes' && (
             <>

@@ -53,6 +53,13 @@ import {
 import { traerYahoo } from '../ingest/yahoo.js';
 import { vistaYahoo } from '../domain/yahoo.js';
 import {
+  getAjustesAperturas,
+  graficoAperturas,
+  setAjustesAperturas,
+  vistaAperturas,
+  VELAS_OFRECIDAS,
+} from '../domain/aperturas.js';
+import {
   CAMPOS,
   OPERADORES,
   borrarRegla,
@@ -829,6 +836,45 @@ app.post('/api/autotags/calcular', async () => calcularEtiquetas());
 
 /** Lo guardado, ya cruzado con lo que el diario tiene de Finnhub y Alpha. */
 app.get('/api/yahoo', async () => vistaYahoo());
+
+/**
+ * Cuanto recorre cada killzone, dia a dia. Solo mercado.
+ *
+ * `desde` recorta la historia (YYYY-MM-DD). Sin el, va todo: son unas noventa
+ * velas por jornada y un ano cabe de sobra en una respuesta.
+ */
+app.get('/api/aperturas', async (req) => {
+  const desde = (req.query as { desde?: string })?.desde;
+  return vistaAperturas(desde && /^\d{4}-\d{2}-\d{2}$/.test(desde) ? desde : undefined);
+});
+
+/**
+ * Velas de media hora de una jornada, con la anterior y la siguiente.
+ *
+ * Tres dias porque la pregunta es de donde VENIA el movimiento: la misma
+ * sesion ancha significa una cosa tras dos dias planos y otra tras dos iguales.
+ */
+app.get('/api/aperturas/grafico', async (req, reply) => {
+  const q = req.query as { dia?: string; velaMin?: string };
+  if (!q.dia || !/^\d{4}-\d{2}-\d{2}$/.test(q.dia)) return reply.code(400).send({ error: 'falta dia' });
+
+  // Solo las temporalidades de la lista. Cualquier otra cae en la guardada:
+  // un `velaMin` raro por la URL no puede fabricar velas de siete minutos que
+  // luego nadie sabe interpretar.
+  const pedida = Number(q.velaMin);
+  const velaMin = (VELAS_OFRECIDAS as readonly number[]).includes(pedida)
+    ? pedida
+    : getAjustesAperturas().velaMin;
+
+  const g = graficoAperturas(q.dia, velaMin * 60_000);
+  if (!g) return reply.code(404).send({ error: 'esa jornada no tiene velas' });
+  return g;
+});
+
+/** Que sesiones se ensenian y con que vela. Vive en la base, no en el navegador. */
+app.get('/api/aperturas/ajustes', async () => getAjustesAperturas());
+
+app.put('/api/aperturas/ajustes', async (req) => setAjustesAperturas((req.body ?? {}) as never));
 
 /**
  * Refresca a mano.

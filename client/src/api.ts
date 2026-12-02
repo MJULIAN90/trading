@@ -556,6 +556,89 @@ export interface ParteYahoo {
   vista: VistaYahoo;
 }
 
+// --- Aperturas: cuanto recorre cada killzone --------------------------------
+
+/** Los nombres son los de `domain/sessions.ts`. OUTSIDE es todo lo demas. */
+export type NombreSesion = 'ASIA' | 'LONDON' | 'NY_AM' | 'NY_LUNCH' | 'NY_PM' | 'OUTSIDE';
+
+export interface SesionDelDia {
+  /** Null si no hay ni una vela. No es lo mismo que cero ticks. */
+  ticks: number | null;
+  /** Huecos de cinco minutos con datos. No son velas: la base mezcla temporalidades. */
+  cubierto: number;
+  /** Huecos de una sesion completa. Null en OUTSIDE, que no es ventana fija. */
+  esperados: number | null;
+  /** Parte del recorrido total de la jornada hecha aqui. */
+  pct: number | null;
+}
+
+export interface DiaApertura {
+  dia: string;
+  simbolo: string;
+  /** Rango de la jornada entera. */
+  ticks: number;
+  /** Huecos de cinco minutos con datos en la jornada. 276 es un dia entero. */
+  cubierto: number;
+  /** Suma de los recorridos. NO es el rango del dia: sale mayor. */
+  suma: number;
+  sesiones: Record<string, SesionDelDia>;
+}
+
+export interface ResumenSesion {
+  nombre: NombreSesion;
+  dias: number;
+  mediana: number | null;
+  p85: number | null;
+  pctMediano: number | null;
+  incompletos: number;
+}
+
+export interface VelaGrafico {
+  ts: number;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+  /** False si la media hora no esta cubierta entera: su rango sale corto. */
+  completa: boolean;
+}
+
+export interface FranjaSesion {
+  nombre: NombreSesion;
+  desde: number;
+  hasta: number;
+}
+
+/** Las temporalidades que ofrece el grafico de contexto. */
+export const VELAS_APERTURAS = [15, 30, 60, 240] as const;
+
+export interface AjustesAperturas {
+  /** Que sesiones se pintan. Las ocultas siguen contando para los porcentajes. */
+  sesiones: NombreSesion[];
+  velaMin: number;
+}
+
+export interface GraficoAperturas {
+  dia: string;
+  /** La anterior con datos, la elegida y la siguiente. */
+  dias: string[];
+  simbolo: string;
+  /** Minutos por vela con los que se construyo. */
+  velaMin: number;
+  velas: VelaGrafico[];
+  franjas: FranjaSesion[];
+  parciales: number;
+}
+
+export interface VistaAperturas {
+  dias: DiaApertura[];
+  resumen: ResumenSesion[];
+  tickSize: number;
+  desde: string | null;
+  hasta: string | null;
+  descartadasPorRolo: number;
+}
+
 // --- Etiquetas que se ponen solas -------------------------------------------
 
 /** Si el campo se conocia ANTES de entrar o solo DESPUES de cerrar. */
@@ -731,6 +814,27 @@ export const api = {
   tags: () => get<{ impact: TagImpact[]; all: string[] }>('/api/tags'),
 
   yahoo: () => get<VistaYahoo>('/api/yahoo'),
+
+  aperturas: (desde?: string) =>
+    get<VistaAperturas>('/api/aperturas' + (desde ? `?desde=${encodeURIComponent(desde)}` : '')),
+
+  graficoAperturas: (dia: string, velaMin?: number) =>
+    get<GraficoAperturas>(
+      `/api/aperturas/grafico?dia=${encodeURIComponent(dia)}` +
+        (velaMin ? `&velaMin=${velaMin}` : ''),
+    ),
+
+  ajustesAperturas: () => get<AjustesAperturas>('/api/aperturas/ajustes'),
+
+  guardarAjustesAperturas: async (next: Partial<AjustesAperturas>) => {
+    const res = await fetch('/api/aperturas/ajustes', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(next),
+    });
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+    return (await res.json()) as AjustesAperturas;
+  },
 
   /** Pide a Yahoo y devuelve la vista YA recalculada, para no pintar lo de antes. */
   refrescarYahoo: async () => {

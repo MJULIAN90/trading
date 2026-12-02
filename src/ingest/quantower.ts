@@ -37,6 +37,12 @@ export interface IngestResult {
   restamped: number;
   /** Operaciones cuyo PnL se recalculo desde los precios. */
   repriced: number;
+  /** Operaciones guardadas que cambiaron al llegar una ejecucion que faltaba. */
+  operationsUpdated: number;
+  /** Operaciones guardadas que ya no corresponden a ningun ciclo: se borran. */
+  operationsRemoved: number;
+  /** Como las anteriores, pero con notas o etiquetas: se conservan y se avisa. */
+  operationsOrphanKept: number;
 }
 
 /**
@@ -104,9 +110,50 @@ export function ingestQuantower(tradesDbPath: string): IngestResult {
              @account_id, @first_fill_id, @last_fill_id)`,
   );
 
+  // RECONCILIAR, NO SOLO ANADIR.
+  //
+  // Antes era solo INSERT OR IGNORE por `first_fill_id`. Falla cuando una
+  // ejecucion llega TARDE: el 18-nov-2026 se cayo la conexion con la mesa a las
+  // 21:04 y el stop de las 21:03:41 nunca llego a Quantower. La ingesta junto
+  // la compra de las 21:01 con la de las 21:12 en una operacion de 2 contratos
+  // que no existio. Cuando la ejecucion se repuso, el ciclo correcto
+  // (21:01:43 -> 21:03:41) empezaba por la MISMA ejecucion, chocaba con el
+  // UNIQUE y se ignoraba: el calendario daba -388,72 $ con la cuenta en -362,00.
+  //
+  // Ahora un ciclo que ya existe con otro final se ACTUALIZA en su sitio (mismo
+  // id, asi que conserva notas y etiquetas), y una operacion que ya no cuadra
+  // con ningun ciclo se borra. Solo se borran las que empiezan por una
+  // ejecucion presente en ESTA base: lo que ya no esta en la cache de Quantower
+  // no se puede comprobar y no se toca.
+  const findOp = target.prepare(
+    `SELECT id, closed_at, last_fill_id, max_quantity, fills_count, exit_price, direction
+       FROM operations WHERE first_fill_id = ?`,
+  );
+  const updateOp = target.prepare(
+    `UPDATE operations
+        SET symbol = @symbol, opened_at = @opened_at, closed_at = @closed_at, direction = @direction,
+            entry_price = @entry_price, exit_price = @exit_price, max_quantity = @max_quantity,
+            fills_count = @fills_count, gross_pnl = @gross_pnl, broker_pnl = @broker_pnl,
+            duration_sec = @duration_sec, session = @session, market_hour = @market_hour,
+            is_real = @is_real, account_id = @account_id, last_fill_id = @last_fill_id
+      WHERE id = @id`,
+  );
+  const opsDeLaFuente = target.prepare(`SELECT id, first_fill_id FROM operations`);
+  const tieneNotasOEtiquetas = target.prepare(
+    `SELECT (SELECT COUNT(*) FROM operation_notes WHERE operation_id = @id)
+          + (SELECT COUNT(*) FROM operation_tags  WHERE operation_id = @id) AS n`,
+  );
+  const deleteOp = target.prepare(`DELETE FROM operations WHERE id = ?`);
+
   let fillsNew = 0;
   let operations = 0;
   let operationsNew = 0;
+  let operationsUpdated = 0;
+  let operationsRemoved = 0;
+  let operationsOrphanKept = 0;
+
+  const fillsEnFuente = new Set(rows.map((r) => String(r.trade_id)));
+  const iniciosDeCiclo = new Set<string>();
 
   const run = target.transaction(() => {
     for (const r of rows) {
@@ -164,6 +211,9 @@ export function ingestQuantower(tradesDbPath: string): IngestResult {
       }
 
       if (ciclo.position === 0) {
+        // Tambien el ciclo que sigue abierto: su operacion vieja, si la hubiera,
+        // no se borra mientras la posicion no se cierre.
+        iniciosDeCiclo.add(String(r.trade_id));
         ciclo.current = {
           symbol: r.symbol_id,
           openedAt: ts,
@@ -195,7 +245,7 @@ export function ingestQuantower(tradesDbPath: string): IngestResult {
         // que no este en la tabla de instrumentos, donde no sabemos el valor
         // del punto y calcular seria inventar.
         const propio = pnlDePrecios(current.cash, current.symbol);
-        const info = insertOp.run({
+        const fila = {
           symbol: current.symbol,
           opened_at: current.openedAt,
           closed_at: ts,
@@ -213,10 +263,44 @@ export function ingestQuantower(tradesDbPath: string): IngestResult {
           account_id: current.accountId,
           first_fill_id: current.firstFillId,
           last_fill_id: String(r.trade_id),
-        });
-        if (info.changes > 0) operationsNew++;
+        };
+
+        const existente = findOp.get(fila.first_fill_id) as
+          | { id: number; closed_at: number; last_fill_id: string; max_quantity: number; fills_count: number; exit_price: number; direction: string }
+          | undefined;
+
+        if (!existente) {
+          if (insertOp.run(fila).changes > 0) operationsNew++;
+        } else if (
+          existente.last_fill_id !== fila.last_fill_id ||
+          existente.closed_at !== fila.closed_at ||
+          existente.max_quantity !== fila.max_quantity ||
+          existente.fills_count !== fila.fills_count ||
+          existente.exit_price !== fila.exit_price ||
+          existente.direction !== fila.direction
+        ) {
+          updateOp.run({ ...fila, id: existente.id });
+          operationsUpdated++;
+        }
+
         ciclo.current = null;
       }
+    }
+
+    // Operaciones que empiezan por una ejecucion de esta base pero por la que ya
+    // no empieza ningun ciclo: se construyeron con ejecuciones que faltaban.
+    for (const op of opsDeLaFuente.all() as Array<{ id: number; first_fill_id: string }>) {
+      if (!fillsEnFuente.has(op.first_fill_id) || iniciosDeCiclo.has(op.first_fill_id)) continue;
+
+      const { n } = tieneNotasOEtiquetas.get({ id: op.id }) as { n: number };
+      if (n > 0) {
+        // Con notas o etiquetas no se borra a ciegas: se avisa y se deja.
+        operationsOrphanKept++;
+        continue;
+      }
+
+      deleteOp.run(op.id);
+      operationsRemoved++;
     }
 
     target
@@ -239,6 +323,9 @@ export function ingestQuantower(tradesDbPath: string): IngestResult {
     operationsNew,
     restamped: resellado,
     repriced: recalculadas,
+    operationsUpdated,
+    operationsRemoved,
+    operationsOrphanKept,
   };
 }
 

@@ -26,6 +26,18 @@ async function main() {
         `  fills: ${trades.fillsRead} leidos, ${trades.fillsNew} nuevos   |   ` +
           `operaciones: ${trades.operations} reconstruidas, ${trades.operationsNew} nuevas`,
       );
+      if (trades.operationsUpdated > 0 || trades.operationsRemoved > 0) {
+        console.log(
+          `  corregidas por ejecuciones que llegaron tarde: ${trades.operationsUpdated} actualizadas, ` +
+            `${trades.operationsRemoved} borradas`,
+        );
+      }
+      if (trades.operationsOrphanKept > 0) {
+        console.log(
+          `  OJO: ${trades.operationsOrphanKept} operaciones ya no cuadran con ningun ciclo pero tienen notas ` +
+            `o etiquetas; se conservan, revisalas a mano`,
+        );
+      }
       if (trades.repriced > 0) {
         console.log(`  PnL recalculado desde los precios en ${trades.repriced} operaciones`);
       }

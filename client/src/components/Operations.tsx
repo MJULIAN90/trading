@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import {
   api,
   TIMEFRAMES,
@@ -19,6 +19,12 @@ import { Diagnosis } from './Diagnosis';
 import { TradeChart } from './TradeChart';
 import { TradeNotes } from './TradeNotes';
 import { TrendStrip } from './TrendStrip';
+
+// Limites del tirador del listado. 300 es el ancho de fabrica y el minimo con
+// el que caben lado, avisos, puntos, ticks y neto con la barra de scroll
+// puesta (medido en Edge el 18-nov-2026: la barra fina ahi mide 10 px).
+const ANCHO_LISTA_MIN = 300;
+const ANCHO_LISTA_MAX = 700;
 
 /**
  * Panel de operaciones en dos mitades: el listado a la izquierda y el detalle de
@@ -512,14 +518,46 @@ export function Operations({
     // estuviera alli, guardar una nota en la pagina 4 te devolveria a la 1.
   }, [filters, page, pageSize, onlyFlagged, direction, result, sessions, days, tagFilter, revision, refreshKey]);
 
+  // Ancho del listado, arrastrando el borde derecho. Se recuerda en el
+  // navegador: es como TE gusta ver la pantalla, no un dato del diario. El
+  // minimo es el de fabrica (300) porque por debajo las cifras no caben; doble
+  // clic en el tirador lo devuelve a 300.
+  const [anchoLista, setAnchoLista, resetAnchoLista] = useSticky<number>(
+    'ops.anchoLista',
+    ANCHO_LISTA_MIN,
+    (v) => typeof v === 'number' && v >= ANCHO_LISTA_MIN && v <= ANCHO_LISTA_MAX,
+  );
+
+  const arrastrar = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const x0 = e.clientX;
+    const w0 = anchoLista;
+    const mover = (ev: PointerEvent) =>
+      setAnchoLista(Math.min(ANCHO_LISTA_MAX, Math.max(ANCHO_LISTA_MIN, Math.round(w0 + ev.clientX - x0))));
+    const soltar = () => {
+      window.removeEventListener('pointermove', mover);
+      window.removeEventListener('pointerup', soltar);
+      document.body.classList.remove('arrastrando-lista');
+    };
+    document.body.classList.add('arrastrando-lista');
+    window.addEventListener('pointermove', mover);
+    window.addEventListener('pointerup', soltar);
+  };
+
   if (error) return <div className="error">No se pudo cargar: {error}</div>;
   if (!data) return <div className="empty">cargando...</div>;
 
   const current = data.items.find((o) => o.id === selected) ?? null;
 
   return (
-    <div className="master-detail">
+    <div className="master-detail" style={{ '--ancho-lista': `${anchoLista}px` } as CSSProperties}>
       <div className="master">
+        <div
+          className="tirador-lista"
+          onPointerDown={arrastrar}
+          onDoubleClick={resetAnchoLista}
+          title="Arrastra para ensanchar o estrechar el listado. Doble clic: vuelve al ancho de fabrica."
+        />
         {/* Lo primero de la columna: cuantas hay, de cuando son, y el boton de
             recargar. Estaba abajo del todo, detras de los filtros y de la
             lista entera, que es como tener el interruptor fuera de la
@@ -699,8 +737,10 @@ export function Operations({
             numero circulado parece un dato de la operacion cuando en realidad
             es un aviso, y los ticks se confunden con el resultado en dolares. */}
         <div className="op-head">
+          {/* Sin columna de Apertura: se quito a peticion suya el 18-nov-2026
+              para devolverle el sitio al grafico. La fecha y la hora estan en
+              el globo de cada fila. */}
           <span title="Lado y numero de contratos">Lado</span>
-          <span title="Hora de mercado en que se abrio">Apertura</span>
           <span title="Reentradas inmediatas tras perder y entradas en mitad de una racha perdedora">Avisos</span>
           {/* Hueco de los puntos de etiquetas. Va SIN texto porque la columna
               mide lo que midan los puntos, pero tiene que existir: la fila
@@ -760,7 +800,6 @@ export function Operations({
                 onBlur={() => setGlobo(null)}
               >
                 <Side direction={op.direction} qty={op.max_quantity} />
-                <span className="when">{dateTime(op.opened_at)}</span>
                 {alerts > 0
                   ? <span className="chip alert" title={`${alerts} aviso${alerts === 1 ? '' : 's'}: reentrada tras perder o racha perdedora. Mira la pestana Observaciones.`}>{alerts}</span>
                   : <span />}

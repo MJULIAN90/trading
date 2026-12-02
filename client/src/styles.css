@@ -542,13 +542,47 @@ svg { display: block; width: 100%; overflow: visible; }
 .master-detail {
   display: grid;
   gap: 14px;
-  grid-template-columns: 300px minmax(0, 1fr);
+  /* El ancho lo pone el tirador (`--ancho-lista`, desde Operations.tsx) y se
+     recuerda en el navegador; 300 es el de fabrica. */
+  grid-template-columns: var(--ancho-lista, 300px) minmax(0, 1fr);
   align-items: start;
 }
+
+.master { position: relative; }
+
+/* El tirador vive en el hueco de 14 px entre el listado y el detalle: no le
+   quita sitio a ninguno de los dos. Solo se ve al pasar el raton. */
+.tirador-lista {
+  bottom: 0;
+  cursor: col-resize;
+  position: absolute;
+  right: -11px;
+  top: 0;
+  touch-action: none;
+  width: 8px;
+  z-index: 2;
+}
+.tirador-lista::after {
+  background: transparent;
+  border-radius: 2px;
+  bottom: 0;
+  content: '';
+  left: 3px;
+  position: absolute;
+  top: 0;
+  width: 2px;
+}
+.tirador-lista:hover::after,
+.arrastrando-lista .tirador-lista::after { background: var(--accent); }
+
+/* Mientras se arrastra, que el raton no vaya seleccionando el texto de
+   alrededor ni cambie de cursor al pasar por encima de otra cosa. */
+.arrastrando-lista { cursor: col-resize; user-select: none; }
 
 @media (max-width: 1000px) {
   .master-detail { grid-template-columns: 1fr; }
   .master .op-list { max-height: 260px; }
+  .tirador-lista { display: none; }
 }
 
 .master,
@@ -576,7 +610,7 @@ svg { display: block; width: 100%; overflow: visible; }
 
   /* La barra nativa de Windows son diecisiete pixeles de gris macizo pegados
      justo a la columna del neto: fea, y encima le robaba el sitio a la cifra,
-     que salia cortada. Aqui queda en seis pixeles sin carril y con el pulgar
+     que salia cortada. Aqui queda fina (6 px en Chrome, 10 en Edge) sin carril y con el pulgar
      invisible hasta que pasas el raton por la lista. En reposo no se ve nada.
 
      No se esconde del todo a proposito: con el listado puesto en 200 por
@@ -584,6 +618,13 @@ svg { display: block; width: 100%; overflow: visible; }
      sin la mitad de las filas para quien no use la rueda. */
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
+
+  /* El hueco de la barra se reserva SIEMPRE, haya scroll o no. Sin esto la
+     lista media 10 px menos en cuanto la pagina pasaba de unas veinte filas
+     (Edge con `scrollbar-width: thin` ignora el ancho de -webkit- y la pinta
+     de 10 px, no de 6), y como las columnas fijas ya iban justas el neto
+     salia cortado y aparecia una barra horizontal. Medido el 18-nov-2026. */
+  scrollbar-gutter: stable;
 }
 
 .op-list:hover, .tag-grupos:hover { scrollbar-color: rgba(255, 255, 255, 0.18) transparent; }
@@ -896,7 +937,11 @@ svg { display: block; width: 100%; overflow: visible; }
   border-radius: 4px;
 }
 
-.op-item { grid-template-columns: 46px 1fr 38px 30px 52px 72px; }
+/* Lado, avisos, puntos, ticks, neto. Sin la columna de apertura (la fecha va
+   en el globo). Puntos a 38 px: cuatro etiquetas y el circulo de la nota son
+   5 x 5 + 4 x 3 = 37 px, y con 30 se montaban sobre los ticks. Los ticks se
+   quedan con lo que sobre, asi que al ensanchar el listado nada se corta. */
+.op-item { grid-template-columns: 46px 30px 38px minmax(0, 1fr) 72px; }
 
 .row-sep {
   color: var(--ink-dim) !important;
@@ -913,7 +958,13 @@ svg { display: block; width: 100%; overflow: visible; }
   display: grid;
   font-size: 9.5px;
   gap: 6px;
-  grid-template-columns: 46px 1fr 38px 30px 52px 72px;
+  grid-template-columns: 46px 30px 38px minmax(0, 1fr) 72px;
+
+  /* El mismo hueco de barra que la lista, para que Ticks y Neto caigan
+     encima de su columna y no 10 px a la derecha. */
+  overflow: hidden;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
   align-items: center;
   letter-spacing: 0.5px;
   padding: 0 7px 4px;
@@ -922,8 +973,8 @@ svg { display: block; width: 100%; overflow: visible; }
   margin-bottom: 3px;
 }
 
-.op-head span:nth-child(5),
-.op-head span:nth-child(6) { text-align: right; }
+.op-head span:nth-child(4),
+.op-head span:nth-child(5) { text-align: right; }
 
 .legend {
   color: var(--ink-dim);
@@ -2120,6 +2171,25 @@ tbody tr.apagada { opacity: 0.5; }
 
 /* El punto de "hay una noticia ahora". Mismo ambar que el aviso grande. */
 .barra-lateral .aviso { color: var(--warn); font-size: 10px; margin-left: auto; }
+
+/* Boton de plegar el menu, en la esquina de arriba. Las reglas de
+   `.barra-lateral button` (ancho completo, padding de fila) se pisan aqui. */
+.barra-lateral .plegar-menu {
+  color: var(--ink-dim);
+  font-size: 14px;
+  justify-content: center;
+  line-height: 1;
+  padding: 3px 0;
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  width: 22px;
+}
+
+/* Plegado: una tira con el icono y el boton debajo. */
+.barra-lateral.plegada { padding: 12px 6px; width: 52px; }
+.barra-lateral.plegada .plegar-menu { margin: 0 0 10px; position: static; width: 100%; }
+.barra-lateral .logo-icono { display: block; height: auto; width: 100%; }
 
 .app > main {
   flex: 1;

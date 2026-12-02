@@ -514,6 +514,20 @@ guardado, hace falta una función de re-sellado que corra tras cada ingesta
 (`restampReal`, `recomputarPnl`). Sin eso el cambio parece funcionar y las
 métricas siguen idénticas, que es el fallo más caro de detectar.
 
+**Las ejecuciones pueden llegar tarde, y una operación ya guardada puede estar
+mal.** El 18-nov-2026 se cayó la conexión con la mesa (21:04–21:08) y el stop de
+las 21:03:41 nunca llegó a Quantower. La ingesta construyó una operación de 2
+contratos que no existió, y cuando la ejecución se repuso, la operación buena
+empezaba por el mismo `first_fill_id` y chocaba con el UNIQUE: el calendario daba
+−388,72 $ con la cuenta en −362,00 $. Desde entonces `ingestQuantower`
+**reconcilia**: un ciclo con otro final se actualiza en su sitio (mismo id, no
+pierde notas ni etiquetas) y una operación por cuya ejecución inicial ya no
+empieza ningún ciclo se borra, salvo que tenga notas o etiquetas. Solo mira
+operaciones que empiezan por una ejecución presente en la base de Quantower que
+se está leyendo: lo que ya no está en su caché no se puede comprobar y no se toca.
+**Para cuadrar un día contra la cuenta**: bruto de la jornada (corte 18:00 NY)
+menos `max_quantity × comisión`, y comparar con el saldo de apertura del día.
+
 ---
 
 ## Reglas de Quantower (C#), verificadas en el IL

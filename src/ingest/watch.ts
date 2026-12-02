@@ -81,7 +81,10 @@ export function startAutoIngest(opts: AutoIngestOptions = {}): () => void {
         const tradesMtime = mtimeOf(tradesDb);
         if (!force && lastTradesMtime.get(tradesDb) === tradesMtime) continue;
         lastTradesMtime.set(tradesDb, tradesMtime);
-        operationsNew += ingestQuantower(tradesDb).operationsNew;
+        // Las corregidas y las borradas tambien cambian la pantalla: si solo se
+        // avisara de las nuevas, un arreglo por una ejecucion tardia no se veria.
+        const r = ingestQuantower(tradesDb);
+        operationsNew += r.operationsNew + r.operationsUpdated + r.operationsRemoved;
       }
 
       // Si una carpeta desaparece, no hay que seguir recordando su mtime: al

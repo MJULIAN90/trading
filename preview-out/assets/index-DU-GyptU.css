@@ -1,0 +1,2329 @@
+:root {
+  --surface: #0f1116;
+  --panel: #161922;
+  --panel-2: #1b1f2a;
+  --line: #262b38;
+
+  /* Rampa de grises, de mas a menos voz. Antes habia SEIS tonos sueltos
+     escritos a mano -#e8eaf0, #c7cddb, #9aa3b2, #8c94a4, #7f8795, #6e7686- y
+     tres de ellos se diferenciaban en menos de lo que distingue el ojo. Cinco
+     escalones con nombre es lo que hace que dos pantallas distintas usen el
+     mismo gris para la misma clase de texto. */
+  --ink: #e8eaf0;
+  --ink-1: #c7cddb;
+  --ink-2: #9aa3b2;
+  --ink-muted: #8891a6;
+  --ink-dim: #6e7686;
+
+  /* UN verde y UN rojo. Habia dos de cada: las cifras de resultado usaban
+     #2ecc71/#e74c3c y las etiquetas #3fbf6f/#e03e3e, asi que una ganancia y
+     una etiqueta "buena" eran de verdes distintos en la misma pantalla. Se
+     adopta el par de las etiquetas, que es el mas apagado: en una pantalla
+     que se mira horas, el neon cansa.
+
+     La variante -ink es para TEXTO sobre fondo oscuro, donde el tono del
+     borde no tiene contraste suficiente para leerse. */
+  --up: #3fbf6f;
+  --up-ink: #6ee7a0;
+  --down: #e03e3e;
+  --down-ink: #ff6b6b;
+
+  --warn: #f1c40f;
+  --info: #5aaaff;
+  --accent: #bb8fff;
+
+  /* Los ejes de etiquetas. Ninguno comparte paleta con el verde y el rojo:
+     esos juzgan, y un eje no juzga. */
+  --eje-estrategia: #5ec8f0;
+  --eje-estrategia-borde: #2f8fbf;
+  --eje-contexto: #f0923a;
+  --eje-contexto-borde: #c56a1e;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  /* Sin padding: con el lateral, el aire lo pone cada columna. Si estuviera
+     aqui, la barra del lateral quedaria flotando a 24 px del borde. */
+  padding: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font: 14px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+h1 { font-size: 19px; font-weight: 600; margin: 0 0 4px; }
+h2 { font-size: 13px; font-weight: 600; margin: 0 0 14px; color: var(--ink-2); }
+
+.sub { color: var(--ink-muted); font-size: 13px; margin-bottom: 20px; }
+
+.filters { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 20px; }
+.filters label { color: var(--ink-2); font-size: 12px; display: flex; align-items: center; gap: 5px; }
+/* ---------------------------------------------------------------------------
+   Selector de cuentas, con casillas
+   ---------------------------------------------------------------------------
+   Un desplegable nativo no admite varias marcadas (el `multiple` de HTML es
+   una caja con scroll que hay que usar con Ctrl, y nadie la usa bien), asi
+   que la lista se dibuja a mano.
+
+   Va en `absolute` sobre el resto y no empujando la barra: si la barra
+   creciera al abrirla, todo el panel de abajo daria un salto y perderias de
+   vista la cifra que estabas mirando, que es justo lo que vas a comparar
+   despues de cambiar de cuenta. */
+.selector-cuentas { position: relative; display: flex; align-items: center; gap: 5px; }
+.selector-cuentas .k { color: var(--ink-2); font-size: 12px; }
+.selector-cuentas .abrir { font-size: 13px; padding: 6px 9px; white-space: nowrap; }
+.selector-cuentas .flecha { color: var(--ink-dim); font-size: 10px; margin-left: 2px; }
+
+.selector-cuentas .lista {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  left: 0;
+  min-width: 260px;
+  padding: 6px;
+  position: absolute;
+  top: calc(100% + 6px);
+  z-index: 40;
+}
+
+.selector-cuentas .lista label {
+  align-items: center;
+  border-radius: 4px;
+  cursor: pointer;
+  display: flex;
+  font-size: 12px;
+  gap: 7px;
+  padding: 6px 7px;
+}
+
+.selector-cuentas .lista label:hover { background: rgba(255, 255, 255, 0.05); }
+.selector-cuentas .lista input { margin: 0; }
+/* El contador a la derecha y apagado: es apoyo para decidir, no el nombre. */
+.selector-cuentas .lista .n { color: var(--ink-dim); font-size: 11px; margin-left: auto; }
+.selector-cuentas .cuenta-todas { border-bottom: 1px solid var(--line); border-radius: 4px 4px 0 0; }
+
+/* Que el filtro de aqui no es la marca permanente hay que decirlo donde se
+   duda, que es con la lista abierta delante. */
+.selector-cuentas .pie {
+  border-top: 1px solid var(--line);
+  color: var(--ink-dim);
+  font-size: 10.5px;
+  line-height: 1.4;
+  margin-top: 4px;
+  padding: 6px 7px 2px;
+}
+
+.live { color: var(--ink-muted); font-size: 12px; margin-left: auto; }
+.live b { color: var(--up); font-weight: 600; }
+
+input, select, button {
+  background: var(--panel); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 6px; padding: 6px 9px; font: inherit; font-size: 13px;
+}
+button { cursor: pointer; }
+
+/* ---------------------------------------------------------------------------
+   Selectores de fecha
+   ---------------------------------------------------------------------------
+   El calendario que se despliega al pulsar el iconito NO lo dibuja esta hoja:
+   lo dibuja el navegador, y decide su color segun `color-scheme`. Como aqui no
+   se declaraba ninguno, heredaba el del sistema operativo: en un Windows en
+   modo oscuro salia gris sobre gris y practicamente no se leia.
+
+   Se fuerza a CLARO solo en estos campos. El calendario sale blanco y legible,
+   mientras que la casilla en si se queda oscura como el resto porque su fondo
+   y su color van puestos a mano aqui arriba, y eso manda sobre el esquema. */
+input[type='date'],
+input[type='datetime-local'],
+input[type='month'],
+input[type='time'] {
+  color-scheme: light;
+  background: var(--panel);
+  color: var(--ink);
+}
+
+/* El iconito del calendario viene negro al pedir esquema claro, y sobre fondo
+   oscuro desaparece. Se invierte para que se vea. */
+input[type='date']::-webkit-calendar-picker-indicator,
+input[type='datetime-local']::-webkit-calendar-picker-indicator,
+input[type='month']::-webkit-calendar-picker-indicator,
+input[type='time']::-webkit-calendar-picker-indicator {
+  filter: invert(1) brightness(1.6);
+  opacity: 0.7;
+  cursor: pointer;
+}
+
+input[type='date']::-webkit-calendar-picker-indicator:hover,
+input[type='datetime-local']::-webkit-calendar-picker-indicator:hover,
+input[type='month']::-webkit-calendar-picker-indicator:hover,
+input[type='time']::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
+}
+
+button:hover:not(:disabled) { border-color: var(--ink-muted); }
+button:disabled { opacity: .4; cursor: default; }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 16px; }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 13px 15px; }
+.tile .k { color: var(--ink-muted); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+.tile .v { font-size: 23px; font-weight: 600; margin-top: 3px; font-variant-numeric: tabular-nums; }
+.tile .n { color: var(--ink-muted); font-size: 11px; margin-top: 2px; }
+
+.pos { color: var(--up); }
+.neg { color: var(--down); }
+
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+
+/* ------------------------------------------- cabeceras que ordenan
+
+   La flecha esta SIEMPRE, apagada hasta que la columna manda. Si solo
+   apareciera en la activa no habria forma de saber que las demas tambien se
+   pueden pulsar, y la tabla seguiria recorriendose a mano. */
+th.orden {
+  cursor: pointer;
+  position: relative;
+  user-select: none;
+  white-space: nowrap;
+}
+
+th.orden:hover { color: var(--ink); }
+th.orden.on { color: var(--info); }
+
+.flecha {
+  color: var(--ink-dim);
+  font-size: 8px;
+  font-style: normal;
+  margin-left: 4px;
+  vertical-align: 1px;
+}
+
+th.orden:hover .flecha { color: var(--ink-2); }
+
+/* Las filas de REFERENCIA de una tabla ordenable.
+   Se quedan ancladas arriba aunque ordenes por otra columna, asi que tienen
+   que verse distintas o parecen las dos primeras posiciones del ranking. */
+tbody.referencia td {
+  background: rgba(255, 255, 255, 0.025);
+  font-weight: 600;
+}
+
+tbody.referencia tr:last-child td { border-bottom: 2px solid var(--line); }
+
+.marca {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink-dim);
+  font-size: 9px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  margin-left: 8px;
+  padding: 1px 6px;
+  text-transform: uppercase;
+  vertical-align: 1px;
+}
+th.orden.on .flecha { color: var(--info); }
+th { text-align: right; color: var(--ink-muted); font-weight: 500; font-size: 11px;
+     text-transform: uppercase; letter-spacing: .04em; padding: 0 8px 7px; }
+th:first-child, td:first-child { text-align: left; }
+td { text-align: right; padding: 7px 8px; border-top: 1px solid var(--line); font-size: 13px; }
+
+/* Los numeros se leen alineados a la derecha, el texto no: una segunda columna
+   de nombres pegada al borde se lee peor que una lista. */
+th.izq, td.izq { text-align: left; }
+
+/* FILA RESALTADA AL PASAR EL RATON.
+   Varias tablas tienen cinco columnas de desplegables identicos -la de
+   etiquetas son veintiuna filas de "Conducta / buena / todavia sin
+   operaciones"- y entre el chip de la izquierda y la x de la derecha se pierde
+   de vista en que fila estas. El fondo resuelve el seguimiento sin añadir
+   ruido, porque solo aparece donde esta el raton.
+
+   Va en `td` y no en `tr`: un `<tr>` no acepta fondo de forma fiable con
+   `border-collapse`, y el borde acabaria partido. Y con transicion para que no
+   parpadee al recorrer la tabla deprisa. */
+tbody tr:hover td {
+  background: rgba(255, 255, 255, 0.045);
+}
+tbody td { transition: background 90ms ease-out; }
+
+/* La fila marcada manda sobre el raton: si algo esta resaltado por un motivo
+   -resultados inminentes, una fuente caida- pasar por encima no debe
+   disimularlo. Por eso va DESPUES y con mas especificidad. */
+tbody tr.hi:hover td { background: rgba(231, 76, 60, 0.12); }
+
+.note { color: var(--ink-muted); font-size: 12px; margin-top: 10px; line-height: 1.6; }
+
+svg { display: block; width: 100%; overflow: visible; }
+.axis { stroke: var(--line); stroke-width: 1; }
+.axis-text { fill: var(--ink-muted); font-size: 10px; }
+
+/* Operaciones con revision */
+.op {
+  border: 1px solid var(--line); border-radius: 9px; margin-bottom: 8px;
+  background: var(--panel-2); overflow: hidden;
+}
+.chips { display: flex; gap: 5px; flex-wrap: wrap; }
+.chip {
+  font-size: 10px; padding: 2px 7px; border-radius: 20px;
+  border: 1px solid currentColor; white-space: nowrap;
+}
+.chip.alert { color: var(--down); }
+.chip.warn { color: var(--warn); }
+.chip.info { color: var(--info); }
+.chip.good { color: var(--up); }
+
+.op-body { padding: 4px 13px 13px; border-top: 1px solid var(--line); }
+.flag { display: flex; gap: 9px; padding: 8px 0; align-items: flex-start; }
+.flag + .flag { border-top: 1px solid rgba(255,255,255,.04); }
+.flag .dot { width: 7px; height: 7px; border-radius: 50%; margin-top: 6px; flex: none; }
+.flag.alert .dot { background: var(--down); }
+.flag.warn .dot { background: var(--warn); }
+.flag.info .dot { background: var(--info); }
+.flag.good .dot { background: var(--up); }
+.flag .title { font-size: 13px; font-weight: 500; }
+.flag .detail { color: var(--ink-muted); font-size: 12px; }
+.flag .kind {
+  margin-left: auto; font-size: 10px; color: var(--ink-muted);
+  border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; white-space: nowrap;
+}
+.op-meta { color: var(--ink-muted); font-size: 12px; padding-top: 8px; }
+
+.pager { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 12px; }
+.pager .info { color: var(--ink-muted); font-size: 12px; margin-right: auto; }
+
+.empty { color: var(--ink-muted); padding: 24px 0; text-align: center; }
+.error { color: var(--down); padding: 12px; border: 1px solid var(--down); border-radius: 8px; }
+
+/* ------------------------------------------------------------------ */
+/* Detalle de una operacion: pestanas, grafico y notas                  */
+/* ------------------------------------------------------------------ */
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.tabs button {
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 6px 10px;
+}
+
+.tabs button:hover { color: var(--ink); }
+
+.tabs button.on {
+  border-bottom-color: var(--info);
+  color: var(--ink);
+}
+
+.replay { margin-bottom: 8px; }
+
+.notes { display: flex; flex-direction: column; gap: 8px; }
+
+.notes textarea {
+  background: var(--surface);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 4px;
+  color: var(--ink);
+  font: inherit;
+  padding: 8px;
+  resize: vertical;
+  width: 100%;
+}
+
+.notes-new input {
+  background: var(--surface);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 4px;
+  color: var(--ink);
+  font: inherit;
+  padding: 5px 8px;
+  width: 240px;
+}
+
+.notes-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+
+/* Las puestas van solidas y las sugerencias apagadas: de un vistazo se ve
+   cuales estan aplicadas sin tener que leerlas una por una. */
+.tag {
+  background: none;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  color: var(--ink-muted);
+  cursor: pointer;
+  font-size: 11px;
+  padding: 3px 9px;
+}
+
+.tag:hover { border-color: rgba(255, 255, 255, 0.35); color: var(--ink); }
+
+.tag.on {
+  background: rgba(90, 170, 255, 0.16);
+  border-color: var(--info);
+  color: #cfe3ff;
+}
+
+/* En Ajustes cada etiqueta lleva DOS acciones distintas dentro de la misma
+   pastilla: el nombre renombra, la × borra. Se separan de verdad -zona de clic
+   propia y colores distintos al pasar por encima- porque confundirlas
+   significa borrar una categoria cuando solo querias corregirle una letra. */
+.tag-name,
+.tag-x {
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+}
+
+.tag-name:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+.tag-x {
+  color: var(--ink-2);
+  padding-left: 2px;
+}
+
+.tag-x:hover { color: #ff8a8a; }
+
+/* Verde las buenas, rojo las malas, a cara descubierta. Es su herramienta y
+   es el unico que la usa: decision suya, tomada sabiendo lo que implica. */
+.tag.buena, .tag-filter button.buena {
+  border-color: var(--up);
+  color: #5fe08c;
+}
+.tag.buena.on, .tag-filter button.buena.on {
+  background: rgba(63, 191, 111, 0.22);
+  border-color: var(--up);
+  color: #8bf2ad;
+}
+
+/* AMARILLO lo que esta sin calificar. No es un color neutro a proposito:
+   una conducta sin calificar es una decision PENDIENTE -todavia no sabes si te
+   cuesta dinero- y conviene que pique un poco a la vista hasta resolverla.
+   Antes salia gris, igual que una estrategia sin color, asi que tres estados
+   distintos se veian iguales. */
+.tag.neutra, .tag-filter button.neutra {
+  border-color: rgba(241, 196, 15, 0.45);
+  color: var(--warn);
+}
+.tag.neutra.on, .tag-filter button.neutra.on {
+  background: rgba(241, 196, 15, 0.18);
+  border-color: var(--warn);
+  color: #f7dd6b;
+}
+
+.tag.mala, .tag-filter button.mala {
+  border-color: var(--down);
+  color: var(--down-ink);
+}
+.tag.mala.on, .tag-filter button.mala.on {
+  background: rgba(224, 62, 62, 0.22);
+  border-color: var(--down);
+  color: #ff9a9a;
+}
+
+/* Un color por eje, y ninguno de los dos dentro de la paleta verde/rojo.
+   El verde y el rojo juzgan -esto lo hiciste bien, esto mal- y ni una
+   estrategia ni un contexto se juzgan: dicen QUE clase de operacion era y QUE
+   habia en el mercado. Antes los dos salian grises y no habia forma de
+   distinguir "scalper" de una etiqueta sin calificar.
+
+   AZUL lo que decides tu antes de entrar. Tira a cian y no al azul del
+   seleccionado (var(--info)) a proposito: con los dos azules iguales no se sabria
+   si un boton de estrategia esta puesto o solo es de estrategia. */
+.tag.estrategia, .tag-filter button.estrategia {
+  border-color: var(--eje-estrategia-borde);
+  color: var(--eje-estrategia);
+}
+.tag.estrategia.on, .tag-filter button.estrategia.on {
+  background: rgba(94, 200, 240, 0.2);
+  border-color: var(--eje-estrategia);
+  color: #a8e3f8;
+}
+
+/* NARANJA lo que te encuentras. Separado del rojo lo suficiente para no
+   leerse como un aviso: que haya manipulacion no es un error tuyo. */
+.tag.contexto, .tag-filter button.contexto {
+  border-color: var(--eje-contexto-borde);
+  color: var(--eje-contexto);
+}
+.tag.contexto.on, .tag-filter button.contexto.on {
+  background: rgba(240, 146, 58, 0.2);
+  border-color: var(--eje-contexto);
+  color: #ffbd7a;
+}
+
+/* Los puntos del listado y los del globo, con el mismo codigo. */
+.op-dots .dot.estrategia,
+.op-globo .g-tags .dot.estrategia { background: var(--eje-estrategia); }
+
+.op-dots .dot.contexto,
+.op-globo .g-tags .dot.contexto { background: var(--eje-contexto); }
+
+/* La raya que separa las etiquetas MARCADAS del resto, dentro de la misma
+   fila. Sustituye a una seccion aparte arriba que empujaba el calendario
+   media pantalla hacia abajo: se ve lo que esta puesto sin gastar alto. */
+.tag-sep {
+  align-self: stretch;
+  border-left: 1px solid rgba(255, 255, 255, 0.28);
+  margin: 2px 4px;
+  width: 0;
+}
+
+.tag-group { margin-top: 10px; }
+
+.tag-group-title {
+  color: var(--ink-muted);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  margin-bottom: 4px;
+  text-transform: uppercase;
+}
+.tag-group-title.buena { color: var(--up); }
+.tag-group-title.neutra { color: var(--warn); }
+.tag-group-title.mala { color: var(--down); }
+
+.tag-table td { vertical-align: middle; }
+.tag-table .tag { white-space: nowrap; }
+
+/* Los puntos del listado: dicen que HAY algo anotado sin robarle sitio a las
+   cifras, que es lo que de verdad se lee en esa columna. */
+.op-dots {
+  display: inline-flex;
+  gap: 3px;
+  min-width: 26px;
+}
+
+.op-dots .dot {
+  background: var(--ink-muted);
+  border-radius: 50%;
+  height: 5px;
+  width: 5px;
+}
+.op-dots .dot.buena { background: var(--up); }
+.op-dots .dot.neutra { background: var(--warn); }
+.op-dots .dot.mala { background: var(--down); }
+.op-dots .dot.nota { background: none; box-shadow: inset 0 0 0 1px var(--ink-muted); }
+
+/* ------------------------------------------------------------------ */
+/* Panel de operaciones: listado a un lado, detalle al otro            */
+/* ------------------------------------------------------------------ */
+
+.tabs.main {
+  margin: 14px 0 16px;
+}
+
+.tabs.main button {
+  font-size: 13px;
+  padding: 8px 16px;
+}
+
+/* El listado tiene ancho fijo y el detalle se queda con el resto: lo que
+   crece al ensanchar la ventana es el grafico, que es lo que se mira. */
+.master-detail {
+  display: grid;
+  gap: 14px;
+  /* El ancho lo pone el tirador (`--ancho-lista`, desde Operations.tsx) y se
+     recuerda en el navegador; 300 es el de fabrica. */
+  grid-template-columns: var(--ancho-lista, 300px) minmax(0, 1fr);
+  align-items: start;
+}
+
+.master { position: relative; }
+
+/* El tirador vive en el hueco de 14 px entre el listado y el detalle: no le
+   quita sitio a ninguno de los dos. Solo se ve al pasar el raton. */
+.tirador-lista {
+  bottom: 0;
+  cursor: col-resize;
+  position: absolute;
+  right: -11px;
+  top: 0;
+  touch-action: none;
+  width: 8px;
+  z-index: 2;
+}
+.tirador-lista::after {
+  background: transparent;
+  border-radius: 2px;
+  bottom: 0;
+  content: '';
+  left: 3px;
+  position: absolute;
+  top: 0;
+  width: 2px;
+}
+.tirador-lista:hover::after,
+.arrastrando-lista .tirador-lista::after { background: var(--accent); }
+
+/* Mientras se arrastra, que el raton no vaya seleccionando el texto de
+   alrededor ni cambie de cursor al pasar por encima de otra cosa. */
+.arrastrando-lista { cursor: col-resize; user-select: none; }
+
+@media (max-width: 1000px) {
+  .master-detail { grid-template-columns: 1fr; }
+  .master .op-list { max-height: 260px; }
+  .tirador-lista { display: none; }
+}
+
+.master,
+.detail {
+  background: var(--panel);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 6px;
+  padding: 10px;
+}
+
+.filters.compact {
+  font-size: 11px;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+/* Con scroll propio: el detalle no se mueve de sitio mientras recorres la
+   lista, que es justo lo que permite comparar dos operaciones seguidas. */
+.op-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 560px;
+  overflow-y: auto;
+
+  /* La barra nativa de Windows son diecisiete pixeles de gris macizo pegados
+     justo a la columna del neto: fea, y encima le robaba el sitio a la cifra,
+     que salia cortada. Aqui queda fina (6 px en Chrome, 10 en Edge) sin carril y con el pulgar
+     invisible hasta que pasas el raton por la lista. En reposo no se ve nada.
+
+     No se esconde del todo a proposito: con el listado puesto en 200 por
+     pagina, una lista larga sin ninguna pista de que hay mas abajo se queda
+     sin la mitad de las filas para quien no use la rueda. */
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+
+  /* El hueco de la barra se reserva SIEMPRE, haya scroll o no. Sin esto la
+     lista media 10 px menos en cuanto la pagina pasaba de unas veinte filas
+     (Edge con `scrollbar-width: thin` ignora el ancho de -webkit- y la pinta
+     de 10 px, no de 6), y como las columnas fijas ya iban justas el neto
+     salia cortado y aparecia una barra horizontal. Medido el 18-nov-2026. */
+  scrollbar-gutter: stable;
+}
+
+.op-list:hover, .tag-grupos:hover { scrollbar-color: rgba(255, 255, 255, 0.18) transparent; }
+.op-list::-webkit-scrollbar, .tag-grupos::-webkit-scrollbar { width: 6px; }
+.op-list::-webkit-scrollbar-track, .tag-grupos::-webkit-scrollbar-track { background: transparent; }
+.op-list::-webkit-scrollbar-thumb, .tag-grupos::-webkit-scrollbar-thumb { background: transparent; border-radius: 3px; }
+.op-list:hover::-webkit-scrollbar-thumb, .tag-grupos:hover::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.18); }
+
+/* ---------------------------------------------------------------- el globo
+
+   Sustituye al `title` del navegador. Lo importante del formato: las
+   etiquetas van en columna y no seguidas, que era lo que estiraba el globo
+   hasta media pantalla cuando una operacion tenia cuatro. */
+.op-globo {
+  position: fixed;
+  z-index: 60;
+  max-width: 310px;
+
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+
+  color: var(--ink-1);
+  font-size: 11px;
+  line-height: 1.45;
+
+  /* Que no se pueda tocar: si el globo capturase el raton, salir de la fila
+     por abajo lo mantendria abierto para siempre. */
+  pointer-events: none;
+}
+
+/* Cuando fue, cuanto duro y en que killzone. Lo primero del globo: es lo que
+   situa todo lo demas, y es lo unico que la fila no puede enseñar porque la
+   columna de apertura se queda sin ancho. */
+.op-globo .g-cuando {
+  align-items: baseline;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-1);
+  display: flex;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  gap: 10px;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  padding-bottom: 5px;
+}
+.op-globo .g-sesion {
+  color: var(--ink-muted);
+  flex: none;
+  font-size: 11px;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+}
+
+.op-globo .g-formula {
+  color: var(--ink-muted);
+  margin-bottom: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.op-globo .g-linea {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.op-globo .g-linea span { color: var(--ink-muted); }
+.op-globo .g-linea b { font-weight: 600; }
+
+.op-globo hr {
+  border: 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  margin: 7px 0;
+}
+
+.op-globo .g-tags {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.op-globo .g-tags li { display: flex; align-items: center; gap: 7px; }
+
+.op-globo .g-tags .dot {
+  background: var(--ink-muted);
+  border-radius: 50%;
+  flex: none;
+  height: 5px;
+  width: 5px;
+}
+
+.op-globo .g-tags .dot.buena { background: var(--up); }
+.op-globo .g-tags .dot.neutra { background: var(--warn); }
+.op-globo .g-tags .dot.mala { background: var(--down); }
+
+.op-globo .g-nota {
+  color: var(--ink-2);
+  margin: 7px 0 0;
+  white-space: pre-wrap;
+}
+
+.op-globo .g-vacio { color: var(--ink-dim); }
+
+.op-item {
+  align-items: center;
+  white-space: nowrap;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--ink-1);
+  cursor: pointer;
+  display: grid;
+  font-size: 11px;
+  gap: 6px;
+  grid-template-columns: 1fr auto auto 46px 58px;
+  padding: 5px 7px;
+  text-align: left;
+  width: 100%;
+}
+
+.op-item:hover { background: rgba(255, 255, 255, 0.04); }
+
+.op-item.on {
+  background: rgba(90, 170, 255, 0.12);
+  border-color: rgba(90, 170, 255, 0.5);
+  color: var(--ink);
+}
+
+.op-item .when {
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.op-item .ses { color: var(--ink-muted); }
+.op-item .t { text-align: right; font-variant-numeric: tabular-nums; }
+.op-item .pnl { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.op-item .chip { font-size: 9px; padding: 1px 5px; }
+
+.detail-head {
+  align-items: center;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 12px;
+  padding-bottom: 8px;
+}
+
+.detail-head .pnl { font-weight: 700; margin-left: auto; }
+.detail-head .pnl + .pnl { margin-left: 0; }
+
+.detail-text { color: var(--ink-muted); font-size: 11px; }
+
+/* ------------------------------------- pestanas del detalle, en columna
+
+   Eran una fila horizontal encima del contenido: una banda de alto completo
+   justo donde empieza el grafico, que es lo que de verdad se mira. De lado no
+   cuestan altura, y como la columna es estrecha y el contenido se lleva el
+   resto, el grafico gana esa franja entera. */
+.detail-body {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 132px minmax(0, 1fr);
+  margin-top: 10px;
+}
+
+/* minmax(0, 1fr) y no 1fr a secas: con 1fr, un hijo ancho -el grafico, una
+   tabla- empuja la columna y se lleva la pestana por delante. */
+.detail-pane { min-width: 0; }
+
+.tabs.lateral {
+  border-bottom: 0;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding-right: 8px;
+
+  /* Se quedan a la vista al bajar por una lista larga de observaciones, que
+     antes obligaba a subir del todo para cambiar de pestana. */
+  align-self: start;
+  position: sticky;
+  top: 10px;
+}
+
+.tabs.lateral button {
+  border-bottom: 0;
+  border-left: 2px solid transparent;
+  border-radius: 0 4px 4px 0;
+  font-size: 11.5px;
+  padding: 7px 9px;
+  text-align: left;
+  width: 100%;
+}
+
+.tabs.lateral button:hover { background: rgba(255, 255, 255, 0.04); }
+
+.tabs.lateral button.on {
+  background: rgba(90, 170, 255, 0.1);
+  border-bottom-color: transparent;
+  border-left-color: var(--info);
+  color: var(--ink);
+}
+
+/* El numero de observaciones aparte y mas apagado: dentro del nombre hacia
+   una etiqueta de dos lineas en una columna de 132px. */
+.tabs.lateral .n {
+  color: var(--ink-dim);
+  font-size: 10px;
+  margin-left: 3px;
+}
+
+.tabs.lateral button.on .n { color: var(--ink-2); }
+
+/* En pantalla estrecha no hay sitio para dos columnas: vuelven a ser una fila
+   arriba, que es donde estaban. */
+@media (max-width: 820px) {
+  .detail-body { grid-template-columns: 1fr; }
+
+  .tabs.lateral {
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    border-right: 0;
+    flex-direction: row;
+    flex-wrap: wrap;
+    padding-right: 0;
+    position: static;
+  }
+
+  .tabs.lateral button {
+    border-bottom: 2px solid transparent;
+    border-left: 0;
+    border-radius: 0;
+    width: auto;
+  }
+
+  .tabs.lateral button.on {
+    background: none;
+    border-bottom-color: var(--info);
+    border-left-color: transparent;
+  }
+}
+
+.numbers { font-size: 12px; width: auto; }
+.numbers td { padding: 4px 18px 4px 0; }
+.numbers td:first-child { color: var(--ink-muted); }
+
+/* Distintivo de direccion: el dato que hay que reconocer de un golpe. */
+.side {
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  padding: 2px 5px;
+  white-space: nowrap;
+}
+
+.side b { font-weight: 700; margin-left: 4px; opacity: 0.75; }
+
+.side.buy {
+  background: rgba(46, 204, 113, 0.16);
+  border: 1px solid rgba(46, 204, 113, 0.5);
+  color: var(--up-ink);
+}
+
+.side.sell {
+  background: rgba(231, 76, 60, 0.16);
+  border: 1px solid rgba(231, 76, 60, 0.5);
+  color: #ff8d80;
+}
+
+.side-filter { display: flex; gap: 4px; margin-bottom: 8px; }
+
+.side-filter button {
+  background: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+  color: var(--ink-2);
+  cursor: pointer;
+  flex: 1;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 5px 0;
+}
+
+.side-filter button:hover { border-color: rgba(255, 255, 255, 0.3); color: var(--ink); }
+
+.side-filter button.on { background: rgba(255, 255, 255, 0.08); color: var(--ink); }
+.side-filter button.buy.on { background: rgba(46, 204, 113, 0.18); border-color: var(--up); color: var(--up-ink); }
+.side-filter button.sell.on { background: rgba(231, 76, 60, 0.18); border-color: var(--down); color: #ff8d80; }
+
+/* Totales del conjunto filtrado: al separar compras de ventas, lo que importa
+   es el total de ese lado, no el de la pagina que se ve. */
+.side-totals {
+  display: flex;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  padding: 5px 7px;
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 4px;
+}
+
+/* Lado, avisos, puntos, ticks, neto. Sin la columna de apertura (la fecha va
+   en el globo). Puntos a 38 px: cuatro etiquetas y el circulo de la nota son
+   5 x 5 + 4 x 3 = 37 px, y con 30 se montaban sobre los ticks. Los ticks se
+   quedan con lo que sobre, asi que al ensanchar el listado nada se corta. */
+.op-item { grid-template-columns: 46px 30px 38px minmax(0, 1fr) 72px; }
+
+.row-sep {
+  color: var(--ink-dim) !important;
+  font-size: 10px;
+  letter-spacing: 0.5px;
+  padding-top: 12px !important;
+  text-transform: uppercase;
+}
+
+/* Cabecera del listado: misma rejilla que las filas para que cada etiqueta
+   caiga justo encima de su columna. */
+.op-head {
+  color: var(--ink-dim);
+  display: grid;
+  font-size: 9.5px;
+  gap: 6px;
+  grid-template-columns: 46px 30px 38px minmax(0, 1fr) 72px;
+
+  /* El mismo hueco de barra que la lista, para que Ticks y Neto caigan
+     encima de su columna y no 10 px a la derecha. */
+  overflow: hidden;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  align-items: center;
+  letter-spacing: 0.5px;
+  padding: 0 7px 4px;
+  text-transform: uppercase;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  margin-bottom: 3px;
+}
+
+.op-head span:nth-child(4),
+.op-head span:nth-child(5) { text-align: right; }
+
+.legend {
+  color: var(--ink-dim);
+  font-size: 10.5px;
+  line-height: 1.5;
+  margin-top: 8px;
+}
+
+.legend b { color: var(--ink-2); }
+
+/* Filtro de sesiones: multiple, porque comparar dos killzones entre si es una
+   pregunta tan normal como mirar una sola. */
+.session-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-bottom: 8px;
+}
+
+.session-filter button {
+  background: none;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  color: var(--ink-muted);
+  cursor: pointer;
+  font-size: 10px;
+  padding: 3px 8px;
+}
+
+.session-filter button:hover { border-color: rgba(255, 255, 255, 0.3); color: var(--ink); }
+
+.session-filter button.on {
+  background: rgba(90, 170, 255, 0.16);
+  border-color: var(--info);
+  color: #cfe3ff;
+}
+
+.session-filter button.clear { border-color: transparent; color: var(--ink-dim); text-decoration: underline; }
+
+/* ------------------------------------------------- bloque de etiquetas
+
+   Plegado por defecto. Con diecisiete etiquetas el bloque abierto mide casi
+   trescientos pixeles y el listado de operaciones se iba de la pantalla: para
+   anotar una operacion habia que bajar, leerla, subir, bajar otra vez. El
+   filtro se toca de vez en cuando y el listado en cada operacion, asi que
+   manda el listado. */
+.tag-box { margin-bottom: 8px; }
+
+.tag-head {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+}
+
+.tag-toggle {
+  align-items: center;
+  background: none;
+  border: 0;
+  color: var(--ink-muted);
+  cursor: pointer;
+  display: flex;
+  flex: 1;
+  font-size: 11px;
+  gap: 7px;
+  min-width: 0;
+  padding: 3px 2px;
+  text-align: left;
+}
+
+.tag-toggle:hover { color: var(--ink-1); }
+.tag-toggle .caret { flex: none; font-size: 9px; width: 8px; }
+.tag-toggle .titulo { flex: none; font-weight: 600; }
+.tag-toggle .cuenta { color: var(--ink-dim); }
+
+/* Los nombres de lo que esta filtrando, en una linea y recortados con puntos
+   si no caben. Enteros valen mas que un numero: "2 puestas" obliga a abrir. */
+.tag-toggle .puestas {
+  color: var(--info);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-head .clear {
+  background: none;
+  border: 0;
+  color: var(--ink-dim);
+  cursor: pointer;
+  flex: none;
+  font-size: 10px;
+  padding: 3px 4px;
+  text-decoration: underline;
+}
+
+.tag-head .clear:hover { color: var(--ink-1); }
+
+/* Tope al abrirse: hoy caben casi todas, pero la lista de etiquetas crece con
+   el tiempo y sin tope volveria el mismo problema dentro de dos meses. */
+.tag-grupos {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  max-height: 180px;
+  overflow-y: auto;
+  padding-top: 2px;
+}
+
+/* Tres bloques con su titulo, y no una parrafada de botones. Son tres
+   preguntas distintas -que clase de operacion era, que habia en el mercado,
+   que hice yo- y mezcladas no se encuentra ninguna. */
+.tag-grupo + .tag-grupo { margin-top: 7px; }
+
+.tag-grupo-titulo {
+  color: var(--ink-dim);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  margin-bottom: 3px;
+  text-transform: uppercase;
+}
+
+.tag-grupo .tag-filter { margin-bottom: 0; }
+
+/* Las que no lleva ninguna operacion de lo que se esta mirando. Siguen
+   pulsables -puede que con otros filtros si tengan- pero apagadas, para que
+   lo que se usa de verdad salte a la vista. */
+.tag-filter button.vacia { opacity: 0.4; }
+.tag-filter button.vacia:hover { opacity: 1; }
+
+/* Lectura de la operacion. Mas ancho de linea y mas interlineado que el resto:
+   esto se lee entero, no se escanea. */
+.reading { font-size: 13px; line-height: 1.65; max-width: 70ch; }
+.reading p { margin: 0 0 10px; }
+
+.reading .takeaway {
+  background: rgba(241, 196, 15, 0.07);
+  border-left: 2px solid var(--warn);
+  border-radius: 0 4px 4px 0;
+  padding: 9px 12px;
+}
+
+.reading .takeaway b { color: var(--warn); }
+
+
+/* ------------------------------------------------------------------ */
+/* Calendario de dias operados                                         */
+/* ------------------------------------------------------------------ */
+
+.calendar { margin-bottom: 10px; }
+
+.cal-head {
+  align-items: center;
+  display: flex;
+  gap: 4px;
+  justify-content: space-between;
+  margin-bottom: 5px;
+}
+
+.cal-head button {
+  background: none;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 4px;
+  color: var(--ink-2);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 2px 7px;
+}
+
+.cal-head button:disabled { color: var(--line); cursor: default; }
+.cal-head button:not(:disabled):hover { border-color: rgba(255, 255, 255, 0.3); color: var(--ink); }
+
+.cal-title {
+  color: var(--ink-1);
+  display: flex;
+  font-size: 11px;
+  gap: 7px;
+}
+
+.cal-title b { font-weight: 600; }
+
+/* Cinco columnas, de lunes a viernes. Con la jornada de mercado cortada a las
+   18:00 de Nueva York no existe el fin de semana: lo del domingo por la tarde
+   es del lunes. */
+.cal-grid {
+  display: grid;
+  gap: 2px;
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.cal-aviso {
+  background: rgba(241, 196, 15, 0.1);
+  border: 1px solid rgba(241, 196, 15, 0.4);
+  border-radius: 4px;
+  color: #f6e5a0;
+  font-size: 11px;
+  line-height: 1.5;
+  margin-top: 8px;
+  padding: 7px 9px;
+}
+
+.cal-weekdays {
+  color: var(--ink-dim);
+  font-size: 9px;
+  margin-bottom: 2px;
+  text-align: center;
+}
+
+.cal-cell {
+  align-items: center;
+  aspect-ratio: 1;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  display: flex;
+  flex-direction: column;
+  font-size: 9px;
+  justify-content: center;
+  line-height: 1.15;
+  overflow: hidden;
+  padding: 0;
+}
+
+.cal-cell.empty { visibility: hidden; }
+
+/* Dia sin operaciones: presente pero apagado. Verlo en gris dice "ese dia no
+   operaste", que es informacion; esconderlo rompe la rejilla del mes. */
+.cal-cell.off {
+  color: var(--line);
+  display: flex;
+  justify-content: center;
+}
+
+.cal-cell.day {
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.cal-cell.day:hover { border-color: rgba(255, 255, 255, 0.45); }
+
+.cal-cell.day.on {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+
+.cal-cell .n { font-size: 8.5px; opacity: 0.75; }
+.cal-cell .v { font-size: 9px; font-weight: 700; }
+
+.cal-clear {
+  background: none;
+  border: none;
+  color: var(--ink-muted);
+  cursor: pointer;
+  font-size: 10px;
+  margin-top: 6px;
+  padding: 0;
+  text-decoration: underline;
+  width: 100%;
+}
+
+/* El grafico crece con la ventana en vez de quedarse en un alto fijo: en una
+   pantalla grande sobraba medio folio en blanco debajo, y las velas se leen
+   mejor cuanto mas alto sea. Los limites evitan los dos extremos: que se quede
+   minusculo en un portatil y que haya que hacer scroll para ver una vela. */
+/* ------------------------------------------- mandos de reproduccion
+
+   Encima del grafico: al pararla a mitad quieres seguir mirando las velas,
+   no bajar la vista a buscar el boton. */
+/* OJO CON EL NOMBRE: `replay` a secas ya es el contenedor de Replayer, que
+   envuelve el grafico entero. Poner `display:flex` en el convirtio todo el
+   panel en una fila horizontal y aplasto el grafico a cero. */
+.replay-bar {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.replay-btn {
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--ink-2);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  padding: 5px 9px;
+}
+
+.replay-btn:hover:not(:disabled) { border-color: var(--info); color: var(--ink); }
+.replay-btn:disabled { color: var(--line); cursor: default; }
+.replay-btn.play { color: var(--info); border-color: rgba(90, 170, 255, 0.4); }
+
+.replay-vel select { font-size: 11px; padding: 4px 6px; }
+
+/* Se lleva el sitio que sobra: es el mando que mas se usa, porque tambien
+   sirve para elegir por donde empezar. */
+.replay-barra { accent-color: var(--info); cursor: pointer; flex: 1; min-width: 80px; }
+
+.replay-pos {
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  min-width: 62px;
+  text-align: right;
+}
+
+.replay-avance {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  min-width: 70px;
+  text-align: right;
+}
+
+.replay-tapado {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink-dim);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  padding: 2px 7px;
+  text-transform: uppercase;
+}
+
+.chart-box {
+  height: clamp(420px, calc(100vh - 330px), 900px);
+  width: 100%;
+}
+
+.cal-title b i {
+  color: var(--ink-dim);
+  font-size: 9px;
+  font-style: normal;
+  font-weight: 400;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+}
+
+/* Tiles mas compactas para los paneles de analisis, donde acompanan a una
+   tabla en vez de encabezar la pagina. */
+.tiles.compact { margin-bottom: 14px; }
+.tiles.compact .tile { padding: 9px 11px; }
+.tiles.compact .v { font-size: 19px; }
+.tiles.compact .v .n { font-size: 12px; }
+
+/* ------------------------------------------------------------------ */
+/* Calendario economico y aviso de noticia                             */
+/* ------------------------------------------------------------------ */
+
+/* El aviso ocupa el ancho entero y se ensena en todas las pestanas. Un
+   recuadro discreto en mitad de la pagina no sirve para lo que existe. */
+/* ------------------------------------------------- la jornada en curso
+
+   Tres estados y tres colores. Verde no existe a proposito: esto no celebra
+   un dia bueno, solo vigila uno malo. En verde se queda en gris y no pide
+   atencion. */
+.hoy {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--ink-muted);
+  border-radius: 6px;
+  background: var(--panel);
+  margin-bottom: 12px;
+  padding: 8px 12px;
+}
+
+.hoy.cerca { border-left-color: var(--warn); }
+.hoy.pasado { border-left-color: var(--down); background: rgba(224, 62, 62, 0.08); }
+
+.hoy-linea {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 12px;
+  gap: 14px;
+}
+
+.hoy-titulo { color: var(--ink-2); font-weight: 600; }
+.hoy.cerca .hoy-titulo { color: var(--warn); }
+.hoy.pasado .hoy-titulo { color: var(--down-ink); }
+
+.hoy-pnl { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.hoy-ops { color: var(--ink-muted); }
+
+/* A la derecha del todo: es el numero que se busca cuando se mira la banda. */
+.hoy-queda {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+}
+
+.hoy-barra {
+  background: rgba(255, 255, 255, 0.07);
+  border-radius: 2px;
+  height: 3px;
+  margin-top: 7px;
+  overflow: hidden;
+}
+
+.hoy-barra i {
+  background: var(--ink-muted);
+  display: block;
+  height: 100%;
+  transition: width 0.3s ease;
+}
+
+.hoy.cerca .hoy-barra i { background: var(--warn); }
+.hoy.pasado .hoy-barra i { background: var(--down); }
+
+.hoy-nota { color: var(--ink-muted); font-size: 11px; margin-top: 6px; }
+
+.news-alert {
+  align-items: center;
+  background: rgba(241, 196, 15, 0.12);
+  border: 1px solid var(--warn);
+  border-radius: 5px;
+  color: #f6e5a0;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 13px;
+  gap: 14px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+}
+
+.news-alert b {
+  background: var(--warn);
+  border-radius: 3px;
+  color: #1a1a19;
+  font-size: 11px;
+  letter-spacing: 0.5px;
+  padding: 3px 8px;
+  text-transform: uppercase;
+}
+
+.cal-meta {
+  color: var(--ink-muted);
+  display: flex;
+  font-size: 11px;
+  gap: 14px;
+  margin-bottom: 10px;
+}
+
+.warn-text { color: var(--warn); }
+
+.cal-actions {
+  align-items: center;
+  display: flex;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+/* Las filas de impacto alto tiradas hacia delante: son las unicas que obligan
+   a cambiar lo que ibas a hacer. */
+tr.hi td { background: rgba(231, 76, 60, 0.07); }
+
+.imp {
+  border-radius: 3px;
+  font-size: 10px;
+  padding: 2px 7px;
+  text-transform: uppercase;
+}
+
+.imp.high { background: rgba(231, 76, 60, 0.18); border: 1px solid rgba(231, 76, 60, 0.6); color: #ff8d80; }
+.imp.medium { background: rgba(241, 196, 15, 0.14); border: 1px solid rgba(241, 196, 15, 0.5); color: #f6e5a0; }
+.imp.low { border: 1px solid rgba(255, 255, 255, 0.14); color: var(--ink-muted); }
+.imp.none { color: var(--ink-dim); }
+
+code {
+  background: rgba(255, 255, 255, 0.07);
+  border-radius: 3px;
+  font-size: 11px;
+  padding: 1px 5px;
+}
+
+/* Cajas de killzone sobre el grafico. La capa no recibe clics para que el
+   crosshair y el arrastre del grafico sigan funcionando por debajo. */
+.chart-box { position: relative; }
+
+.kz-overlay {
+  bottom: 28px;
+  left: 0;
+  pointer-events: none;
+  position: absolute;
+  right: 0;
+  top: 0;
+  overflow: hidden;
+  z-index: 2;
+}
+
+.kz-box {
+  bottom: 0;
+  position: absolute;
+  top: 0;
+}
+
+.kz-box span {
+  font-size: 9.5px;
+  left: 4px;
+  letter-spacing: 0.3px;
+  position: absolute;
+  text-transform: uppercase;
+  top: 3px;
+  white-space: nowrap;
+}
+
+.kz-toggle {
+  align-items: center;
+  cursor: pointer;
+  display: inline-flex;
+  gap: 4px;
+}
+
+/* --- Tendencia de los marcos grandes, bajo el grafico de la operacion --- */
+
+.trend-strip {
+  margin-top: 12px;
+}
+
+.trend-row {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.trend-cell {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.trend-k {
+  color: var(--ink-muted);
+  font-size: 11px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+
+.trend-v {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 2px 0 3px;
+}
+
+.trend-weak {
+  font-size: 12px;
+  font-weight: 400;
+  opacity: 0.75;
+}
+
+.trend-n {
+  color: var(--ink-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+@media (max-width: 760px) {
+  .trend-row { grid-template-columns: 1fr; }
+}
+
+/* --- Botonera de temporalidad dentro del grafico --- */
+
+.tf-switch {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  display: inline-flex;
+  overflow: hidden;
+}
+
+.tf-switch button {
+  background: none;
+  border: none;
+  border-radius: 0;
+  color: var(--ink-2);
+  cursor: pointer;
+  font-size: 12px;
+  min-width: 40px;
+  padding: 5px 10px;
+}
+
+.tf-switch button + button { border-left: 1px solid var(--line); }
+
+.tf-switch button:hover { color: var(--ink); }
+
+.tf-switch button.on {
+  background: var(--accent);
+  color: #15131c;
+  font-weight: 600;
+}
+
+.ema-tag {
+  align-items: center;
+  display: inline-flex;
+  gap: 4px;
+  margin-right: 10px;
+}
+
+.ema-tag i {
+  border-radius: 1px;
+  display: inline-block;
+  height: 2px;
+  width: 12px;
+}
+
+.ema-tag.off { opacity: 0.45; }
+
+/* --- Barra de guardado de los ajustes --- */
+
+.save-bar {
+  align-items: center;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  display: flex;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 12px 16px;
+  position: sticky;
+  bottom: 12px;
+  z-index: 5;
+}
+
+.save-bar button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #15131c;
+  font-weight: 600;
+}
+
+.save-bar button:disabled { cursor: default; opacity: 0.45; }
+
+/* --- Dibujo del patron junto a su nombre --- */
+
+.pat-cell {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  /* Sin esto la celda se encoge para dejar sitio a las columnas de numeros y el
+     nombre acaba partido en una palabra por linea. */
+  white-space: nowrap;
+}
+
+/* --- Bloque de diagnostico de la entrada --- */
+
+.dg { margin-top: 12px; }
+
+.dg-row {
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 14px;
+  grid-template-columns: 170px 1fr;
+  padding: 11px 0;
+}
+
+.dg-row:first-of-type { border-top: none; }
+
+.dg-k {
+  color: var(--ink-muted);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  padding-top: 3px;
+  text-transform: uppercase;
+}
+
+.dg-v { font-size: 13px; }
+
+.dg-chips { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; }
+
+.dg-chip {
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  font-size: 12px;
+  padding: 3px 11px;
+}
+
+.dg-chip b { font-weight: 600; margin-left: 7px; }
+.dg-chip.ok { border-color: rgba(63, 191, 111, 0.5); color: var(--up); }
+.dg-chip.bad { border-color: rgba(224, 62, 62, 0.5); color: var(--down); }
+.dg-chip.neutral { color: var(--ink-2); }
+.dg-chip.off { color: var(--ink-muted); opacity: 0.6; }
+
+.dg-table { max-width: 520px; }
+.dg-table th:first-child, .dg-table td:first-child { color: var(--ink-2); }
+
+@media (max-width: 760px) {
+  .dg-row { grid-template-columns: 1fr; gap: 4px; }
+}
+
+/* --- Resumen del cruce de combinaciones --- */
+
+.grid-summary {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(4, 1fr);
+  margin-bottom: 12px;
+}
+
+.grid-summary > div {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+
+.grid-summary .k {
+  color: var(--ink-muted);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.grid-summary .v { font-size: 22px; font-weight: 600; margin-top: 3px; }
+
+@media (max-width: 820px) {
+  .grid-summary { grid-template-columns: repeat(2, 1fr); }
+}
+
+/* Subtitulo dentro de un eje (buenas / sin calificar / malas). Mas pequeno
+   que el titulo del eje: la jerarquia tiene que verse sin leer. */
+.tag-group-sub {
+  color: var(--ink-dim);
+  font-size: 9px;
+  letter-spacing: 0.03em;
+  margin: 6px 0 3px;
+  text-transform: uppercase;
+}
+.tag-group-sub.buena { color: var(--up); }
+.tag-group-sub.neutra { color: var(--warn); }
+.tag-group-sub.mala { color: var(--down); }
+
+/* Aviso de que lo que se ve no es lo que parece. Grande y encima del grafico
+   a proposito: un grafico con velas equivocadas no se distingue de uno bueno,
+   asi que el aviso tiene que llegar antes que la vista. */
+.aviso-fuerte {
+  background: rgba(224, 62, 62, 0.14);
+  border: 1px solid var(--down);
+  border-radius: 6px;
+  color: #ffc9c9;
+  font-size: 12px;
+  line-height: 1.5;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+}
+
+
+/* ------------------------------------------------------- noticias */
+.noticias { list-style: none; margin: 0; padding: 0; }
+
+.noticias li {
+  align-items: baseline;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 12px;
+  gap: 8px;
+  padding: 7px 2px;
+}
+
+.noticias .cuando {
+  color: var(--ink-dim);
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  min-width: 48px;
+}
+
+.noticias a { color: var(--ink-1); text-decoration: none; }
+.noticias a:hover { color: var(--info); text-decoration: underline; }
+
+/* Puntuacion de sentimiento de una noticia. Solo las de Alpha Vantage la
+   tienen; las que llegan sin puntuar no pintan nada, que no es lo mismo que
+   pintar un cero. */
+.animo {
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  flex: none;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .03em;
+  opacity: .85;
+  padding: 1px 5px;
+}
+.animo.tibio { color: var(--ink-dim); }
+
+/* Cabecera de la columna de operaciones: recargar y de cuando son los datos. */
+.list-top {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.list-top .note { margin: 0; font-size: 11px; }
+.list-top .recargar { font-size: 12px; padding: 4px 10px; }
+.list-top .recargar:hover { border-color: var(--info); color: var(--info); }
+
+/* Cabecera de la lista de noticias: cuantas hay y los botones de pagina. */
+.paginado {
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  padding-bottom: 8px;
+}
+.paginado .botones { display: flex; gap: 6px; }
+.paginado button:disabled { cursor: default; opacity: .35; }
+
+/* Separador de dia dentro de la lista. Es un <li> para no romper la lista,
+   pero no se comporta como una noticia: ni borde ni hora a la izquierda. */
+.noticias li.dia {
+  border-bottom: none;
+  color: var(--ink-muted);
+  font-size: 11px;
+  letter-spacing: .04em;
+  padding: 14px 2px 4px;
+  text-transform: uppercase;
+}
+.noticias li.dia:first-child { padding-top: 6px; }
+
+/* Cuanta cuota diaria del proveedor llevamos gastada. */
+.cuota {
+  color: var(--ink-dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.cuota.apurada { color: var(--down); }
+
+/* ---------------------------------------------------- franja de resultados
+   Pegada a la barra de filtros y visible en todas las pestañas. Dos estados,
+   y el color los separa antes de leer nada: ambar es una CITA -algo que va a
+   pasar- y rojo es un HECHO -algo que ya salio mal-. */
+
+.tira-resultados {
+  align-items: center;
+  border-radius: 5px;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 12px;
+  gap: 10px 14px;
+  margin: -8px 0 14px;
+  padding: 8px 12px;
+}
+
+.tira-resultados > b {
+  border-radius: 3px;
+  font-size: 10px;
+  letter-spacing: 0.5px;
+  padding: 3px 8px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.tira-resultados.proximos {
+  background: rgba(241, 196, 15, 0.1);
+  border: 1px solid rgba(241, 196, 15, 0.45);
+  color: #f6e5a0;
+}
+
+.tira-resultados.proximos > b { background: var(--warn); color: #1a1a19; }
+
+.tira-resultados.fallo {
+  background: rgba(224, 62, 62, 0.1);
+  border: 1px solid rgba(224, 62, 62, 0.5);
+  color: #ffc9c9;
+}
+
+.tira-resultados.fallo > b { background: var(--down); color: #fff; }
+
+.tira-resultados .citas { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+
+.tira-resultados .cita {
+  align-items: baseline;
+  display: inline-flex;
+  gap: 7px;
+}
+
+.tira-resultados .cita > b { font-weight: 700; letter-spacing: 0.3px; }
+.tira-resultados .cita > i { color: var(--ink-2); font-style: normal; }
+
+/* La hora. Subrayada con puntos, como todo lo que tiene explicacion detras:
+   no es un dato publicado, es nuestra convencion. */
+.tira-resultados .cita > u {
+  cursor: help;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.tira-resultados .cita > em {
+  color: var(--ink-dim);
+  font-size: 10px;
+  font-style: normal;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+
+.tira-resultados .cita > strong { font-variant-numeric: tabular-nums; font-weight: 600; }
+
+/* La ultima hora se pone en blanco y a pulso: a esa distancia ya no es un
+   dato de agenda, es algo que esta a punto de pasar. */
+.tira-resultados .cita.ya > strong { color: #fff; }
+.tira-resultados .cita.ya > b { color: #fff; }
+
+.tira-resultados .cita.apagada { opacity: 0.55; }
+
+/* ---------------------------------------------------------------- la alarma
+   Modal de verdad: tapa la pantalla y no se cierra solo. El sonido para
+   cuando se pulsa el boton, asi que el boton tiene que ser lo unico que se
+   pueda pulsar. */
+
+.alarma-fondo {
+  align-items: center;
+  background: rgba(8, 9, 13, 0.82);
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  position: fixed;
+  z-index: 200;
+}
+
+.alarma {
+  background: var(--panel);
+  border: 1px solid var(--warn);
+  border-radius: 10px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  max-width: 420px;
+  padding: 26px 30px 24px;
+  text-align: center;
+}
+
+.alarma .hito {
+  background: var(--warn);
+  border-radius: 3px;
+  color: #1a1a19;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  padding: 4px 10px;
+  text-transform: uppercase;
+}
+
+.alarma h2 { font-size: 20px; margin: 16px 0 2px; }
+.alarma .quien { color: var(--ink-2); font-size: 13px; margin: 0 0 16px; }
+.alarma .momento { color: var(--ink-1); font-size: 13px; line-height: 1.6; margin: 0 0 14px; }
+.alarma .momento small { color: var(--ink-dim); font-size: 11px; }
+
+.alarma .restante {
+  color: var(--warn);
+  font-size: 30px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  margin: 0;
+}
+
+.alarma .esperado { color: var(--ink-muted); font-size: 12px; margin: 6px 0 0; }
+
+.alarma button {
+  background: var(--warn);
+  border: 0;
+  border-radius: 5px;
+  color: #1a1a19;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 700;
+  margin-top: 20px;
+  padding: 10px 28px;
+}
+
+.alarma button:hover { filter: brightness(1.1); }
+
+/* Las notas, debajo del grafico y en la misma vista.
+   Una linea arriba para separarlas de las velas sin montar otra caja: ya
+   estamos dentro del panel de la operacion y una caja dentro de otra caja
+   solo come ancho. */
+.notas-bajo-grafico {
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 14px;
+}
+
+/* La hora de los resultados en la tabla de acciones. Subrayada con puntos
+   porque es una convencion nuestra, no un dato que publique la empresa. */
+.hora-convencion {
+  cursor: help;
+  margin-left: 7px;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+/* El precio, con su procedencia debajo. Dos lineas en la misma celda y no una
+   columna aparte: la tabla ya tiene ocho columnas y el dato solo tiene sentido
+   pegado al numero que califica. */
+.precio-celda { line-height: 1.35; }
+
+.precio-celda .cotiz {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 0.2px;
+  margin-top: 1px;
+}
+
+/* Solo se colorea lo que NO es la sesion regular. Si todo llevara color, el
+   color dejaria de avisar de nada; asi el ojo se va justo a las filas cuyo
+   precio no es el de la sesion que estas mirando. */
+.precio-celda .cotiz.regular { color: var(--ink-dim); }
+.precio-celda .cotiz.pre { color: var(--info); }
+.precio-celda .cotiz.post { color: var(--accent); }
+.precio-celda .cotiz.nocturno,
+.precio-celda .cotiz.finde,
+.precio-celda .cotiz.desconocida { color: var(--warn); opacity: 0.8; }
+
+/* Filas con pocas operaciones en el panel de scalper. Se apagan en vez de
+   esconderse: con cuatro operaciones un 100 % de acierto no es una medicion,
+   pero taparlo haria pensar que esa killzone no tiene datos. */
+tbody tr.apagada { opacity: 0.5; }
+
+/* La tercera franja: el calendario economico.
+   Azul y no ambar ni rojo. Los tres colores dicen tres cosas distintas:
+   ambar una cita de resultados, rojo un resultado que ya salio mal, y azul
+   algo que no depende de ninguna empresa sino del calendario. */
+.tira-resultados.calendario {
+  background: rgba(90, 170, 255, 0.09);
+  border: 1px solid rgba(90, 170, 255, 0.42);
+  color: #cfe3ff;
+}
+
+.tira-resultados.calendario > b { background: var(--info); color: #0c1420; }
+
+.alarma.calendario { border-color: var(--info); }
+.alarma.calendario .hito { background: var(--info); color: #0c1420; }
+.alarma.calendario .restante { color: var(--info); }
+.alarma.calendario button { background: var(--info); color: #0c1420; }
+
+/* La rejilla de "de cuales": los cuatro marcos en pequeño, encendidos segun
+   la frecuencia con la que estuvieron a favor dentro de esa fila. Es lo que
+   contesta "¿de que tiempo me estas hablando?" sin abrir otra tabla. */
+.marcos-mini { display: inline-flex; gap: 4px; }
+
+.marcos-mini i {
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  cursor: help;
+  font-size: 10px;
+  font-style: normal;
+  letter-spacing: 0.2px;
+  min-width: 26px;
+  padding: 1px 4px;
+  text-align: center;
+}
+
+.marcos-mini i.alto { background: rgba(232, 234, 240, 0.14); color: var(--ink); border-color: var(--ink-dim); }
+.marcos-mini i.medio { color: var(--ink-2); }
+.marcos-mini i.bajo { color: var(--ink-dim); opacity: 0.55; }
+
+/* --- Barra de navegacion del informe ---
+   El selector de periodo, las flechas y el rango en la misma linea. El rango
+   va en medio y con ancho fijo para que las flechas no se muevan de sitio al
+   pasar de "30/10" a "26/10 – 30/10": un boton que baila bajo el raton se
+   pulsa mal. */
+.informe-barra {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.informe-barra button:not(.tf-switch button) {
+  min-width: 38px;
+}
+
+.informe-barra button:disabled { cursor: default; opacity: 0.35; }
+
+.informe-rango {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  min-width: 118px;
+  text-align: center;
+}
+
+/* El calendario no necesita los 300 px de la columna de filtros: aqui vive
+   dentro del ancho completo del panel y se queda a la izquierda. */
+.informe-calendario > div:last-child { max-width: 340px; }
+
+/* --- Casillas de cuentas en Ajustes ---
+   Una por linea y no en fila: los identificadores de cuenta son largos y en
+   horizontal se parten. El "todas" va separado porque no es una cuenta mas,
+   es el estado de no haber marcado ninguna. */
+.cuentas-metricas { display: flex; flex-direction: column; gap: 6px; }
+
+.cuentas-metricas .k {
+  color: var(--ink-muted);
+  font-size: 11px;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+}
+
+.cuentas-metricas label {
+  align-items: baseline;
+  display: flex;
+  flex-direction: row;
+  gap: 8px;
+}
+
+.cuentas-metricas .cuenta-todas { border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+.cuentas-metricas input { margin: 0; }
+
+/* ===================================================================== */
+/* El lateral                                                            */
+/* ===================================================================== */
+
+/* Dos columnas: el lateral fijo y el contenido, que es el que rueda. El
+   lateral NO rueda con la pagina —es `sticky`— porque su razon de ser es
+   poder cambiar de seccion desde cualquier punto del scroll; si se fuera
+   arriba con el contenido, habria que subir del todo para usarlo. */
+.app { display: flex; align-items: flex-start; min-height: 100vh; }
+
+/* `.barra-lateral` y no `.lateral` a secas, que es como se llamo primero.
+   `.tabs.lateral` YA EXISTE desde hace meses: son las pestanas en columna del
+   detalle de Operaciones, metidas en una rejilla de 132 px. Con el nombre
+   corto, esa columna heredaba `width: 212px`, `height: 100vh`, `position:
+   sticky` y el borde del menu, se salia de su hueco y empujaba el grafico,
+   las etiquetas y las notas fuera de la pantalla por la izquierda.
+
+   Es la segunda vez en este mismo cambio (antes fue `.marca` con el logo):
+   un nombre repetido en CSS no da ningun error, solo un resultado raro en un
+   sitio que no estabas mirando. Antes de inventar una clase, buscarla. */
+
+.barra-lateral {
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  flex: none;
+  height: 100vh;
+  overflow-y: auto;
+  padding: 18px 12px 24px;
+  position: sticky;
+  top: 0;
+  width: 212px;
+}
+
+/* `.logo` y no `.marca`: esa clase YA EXISTE como etiqueta pequena con borde
+   y esquinas redondeadas, y reutilizarla le dibujaba un recuadro alrededor al
+   logo. Un nombre repetido en CSS no da ningun error, solo un resultado raro.
+
+   El logo manda el ancho del lateral y no al reves: se escala al hueco que
+   queda tras el padding y conserva su proporcion. */
+.barra-lateral .logo { display: block; height: auto; margin: 0 4px 22px; width: calc(100% - 8px); }
+
+.barra-lateral nav { display: flex; flex-direction: column; gap: 16px; }
+
+.barra-lateral .grupo { display: flex; flex-direction: column; gap: 1px; }
+
+.barra-lateral .grupo-k {
+  color: var(--ink-dim);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  margin: 0 0 5px 10px;
+  text-transform: uppercase;
+}
+
+.barra-lateral button {
+  align-items: baseline;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  color: var(--ink-2);
+  cursor: pointer;
+  display: flex;
+  font-size: 13px;
+  gap: 7px;
+  padding: 7px 10px;
+  text-align: left;
+  width: 100%;
+}
+
+.barra-lateral button:hover { background: rgba(255, 255, 255, 0.045); color: var(--ink); }
+
+/* La seccion abierta se marca con fondo Y con una barra a la izquierda. Solo
+   con el fondo, en una pantalla con brillo bajo, no se distingue del hover. */
+.barra-lateral button.on {
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 2px 0 0 var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* El contador de operaciones, a la derecha y en pequeño: es informacion de
+   apoyo, no parte del nombre de la seccion. */
+.barra-lateral .n { color: var(--ink-dim); font-size: 11px; margin-left: auto; font-variant-numeric: tabular-nums; }
+.barra-lateral button.on .n { color: var(--ink-2); }
+
+/* El punto de "hay una noticia ahora". Mismo ambar que el aviso grande. */
+.barra-lateral .aviso { color: var(--warn); font-size: 10px; margin-left: auto; }
+
+/* Boton de plegar el menu, en la esquina de arriba. Las reglas de
+   `.barra-lateral button` (ancho completo, padding de fila) se pisan aqui. */
+.barra-lateral .plegar-menu {
+  color: var(--ink-dim);
+  font-size: 14px;
+  justify-content: center;
+  line-height: 1;
+  padding: 3px 0;
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  width: 22px;
+}
+
+/* Plegado: una tira con el icono y el boton debajo. */
+.barra-lateral.plegada { padding: 12px 6px; width: 52px; }
+.barra-lateral.plegada .plegar-menu { margin: 0 0 10px; position: static; width: 100%; }
+.barra-lateral .logo-icono { display: block; height: auto; width: 100%; }
+
+.app > main {
+  flex: 1;
+  min-width: 0; /* sin esto, una tabla ancha estira la columna y rompe el flex */
+  padding: 24px;
+}
+
+/* En pantalla estrecha el lateral se pone arriba y en horizontal: 212 px de
+   los 400 de un movil serian la mitad de la pantalla para un menu. */
+@media (max-width: 860px) {
+  .app { display: block; }
+  .barra-lateral {
+    border-bottom: 1px solid var(--line);
+    border-right: 0;
+    height: auto;
+    padding: 12px;
+    position: static;
+    width: 100%;
+  }
+  .barra-lateral .logo { margin-bottom: 12px; width: 180px; }
+  .barra-lateral nav { flex-direction: row; flex-wrap: wrap; gap: 10px; }
+  .barra-lateral .grupo { flex-direction: row; flex-wrap: wrap; }
+  .barra-lateral .grupo-k { display: none; }
+  .barra-lateral button { width: auto; }
+  .barra-lateral button.on { box-shadow: none; }
+  .app > main { padding: 16px 12px; }
+}
+
+/* ===================================================================== */
+/* Reaccion a las noticias                                               */
+/* ===================================================================== */
+
+.reaccion h3 { margin: 26px 0 8px; }
+.reaccion h3:first-of-type { margin-top: 10px; }
+
+/* El aviso de lo que este panel NO puede contestar va arriba del todo y se
+   ve, no en letra pequenia al final. Es la limitacion que condiciona todo lo
+   que viene debajo: quien lea las tablas sin haber leido esto se va a llevar
+   una conclusion que los datos no sostienen. */
+.reaccion-aviso {
+  background: rgba(230, 180, 60, 0.07);
+  border: 1px solid rgba(230, 180, 60, 0.3);
+  border-radius: 6px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.65;
+  padding: 11px 13px;
+}
+
+/* La fila que pasa el corte. Fondo Y borde a la izquierda: solo con el fondo
+   no se distingue del resaltado al pasar el raton. */
+.reaccion tr.destaca td {
+  background: rgba(90, 170, 255, 0.07);
+}
+.reaccion tr.destaca td:first-child {
+  box-shadow: inset 2px 0 0 var(--info);
+  font-weight: 600;
+}
+
+.reaccion .aviso { color: var(--warn); }
+
+/* Los eventos que no se pudieron medir, a la vista. Un evento del calendario
+   que cae donde no hay mercado es casi siempre una fila mal fechada, y eso es
+   un dato inventado dentro de la base: esconderlo lo deja ahi para siempre. */
+.reaccion-rotos {
+  background: rgba(209, 72, 58, 0.06);
+  border: 1px solid rgba(209, 72, 58, 0.28);
+  border-radius: 6px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  margin-top: 14px;
+  padding: 11px 13px;
+}
+
+.reaccion-rotos ul { margin: 8px 0 0; padding-left: 18px; }
+.reaccion-rotos li { margin-bottom: 6px; }
+.reaccion-rotos .note { margin-top: 1px; }
+
+.reaccion code {
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 3px;
+  font-size: 11.5px;
+  padding: 1px 4px;
+}
+
+
+/* -----------------------------------------------------------------------
+   Etiquetas puestas por una regla.
+   
+   Se distinguen por el BORDE y por el engranaje del texto, no por el color:
+   el color de una etiqueta ya significa otra cosa -- buena, mala, sin
+   calificar -- y repintarla por ser automatica borraria esa informacion, que
+   es la que de verdad se lee de un vistazo.
+   
+   Sin cursor de mano porque no se pueden quitar desde ahi. Un boton que
+   parece pulsable y no hace nada se intenta pulsar tres veces antes de
+   entender que no va.
+   ----------------------------------------------------------------------- */
+.tag.on.derivada {
+  border-style: dashed;
+  cursor: default;
+  opacity: .92;
+}
+
+.tag.on.derivada:hover { border-color: inherit; }
+
+
+/* El "calcular" de una sola operacion, pegado a sus etiquetas.
+   
+   Discreto a proposito: esta al lado de los chips y no debe competir con
+   ellos, que son el contenido. Solo se nota al pasar por encima. */
+.calcular-una {
+  font-size: 11px;
+  padding: 2px 8px;
+  opacity: .62;
+}
+
+.calcular-una:hover:not(:disabled) { opacity: 1; }
+
+
+/* La linea que explica por que una operacion lleva una etiqueta automatica.
+   
+   Altura minima fija: comparte hueco con el aviso de "calcular" y, sin ella,
+   la fila de chips daba un salto de doce pixeles cada vez que el raton entraba
+   o salia de un chip. Un boton que se mueve justo cuando vas a pulsarlo es la
+   peor clase de defecto de interfaz, porque parece culpa tuya. */
+.auto-por-que {
+  margin-top: 2px;
+  margin-bottom: 6px;
+  min-height: 15px;
+  line-height: 15px;
+}
+
+/* La etiqueta sigue puesta pero su regla ya no la justifica: se edito la regla
+   y falta volver a calcular. Se avisa en ambar, que es "pendiente", no en rojo:
+   no esta mal, esta sin actualizar. */
+.auto-por-que.caduca { color: var(--warn); }

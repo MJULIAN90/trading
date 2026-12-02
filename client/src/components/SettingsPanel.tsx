@@ -3,8 +3,10 @@ import {
   TIMEFRAMES,
   api,
   timeframeLabel,
+  type AjustesAperturas,
   type ChartPrefs,
   type CostSettings,
+  type NombreSesion,
   type EarningsSettings,
   type EmaSetting,
   type TagImpact,
@@ -34,7 +36,7 @@ import {
  * sitio. No tiene nada que ver con el grafico, y mientras estuvo ahi era
  * invisible para cualquiera que no supiera que estaba.
  */
-const TABS = ['grafico', 'etiquetas', 'costes', 'avisos', 'datos'] as const;
+const TABS = ['grafico', 'etiquetas', 'costes', 'avisos', 'aperturas', 'datos'] as const;
 type Tab = (typeof TABS)[number];
 
 const TAB_LABEL: Record<Tab, string> = {
@@ -42,6 +44,7 @@ const TAB_LABEL: Record<Tab, string> = {
   etiquetas: 'Etiquetas',
   costes: 'Costes',
   avisos: 'Avisos',
+  aperturas: 'Aperturas',
   datos: 'Datos',
 };
 
@@ -921,6 +924,8 @@ export function SettingsPanel({
       </div>
       )}
 
+      {tab === 'aperturas' && <AjustesDeAperturas />}
+
       {tab === 'datos' && (
       <div className="panel">
         <h2>Donde vive todo esto</h2>
@@ -1155,6 +1160,83 @@ function ReglasDeEtiqueta() {
       )}
 
       {error && <div className="note" style={{ marginTop: 8 }}>{error}</div>}
+    </div>
+  );
+}
+
+
+/**
+ * Que sesiones se ensenian en la pestana Aperturas.
+ *
+ * Es solo lo que se PINTA. Los porcentajes de reparto se siguen calculando
+ * sobre las seis: si se recalcularan con lo que esta marcado, "ASIA 30%"
+ * significaria una cosa distinta segun las casillas, y un numero que cambia
+ * con lo que miras no es un dato.
+ *
+ * Se guarda en la base y no en el navegador, como el resto de ajustes: el
+ * proyecto se comparte entre ordenadores.
+ */
+function AjustesDeAperturas() {
+  const NOMBRES: Array<{ id: NombreSesion; texto: string }> = [
+    { id: 'ASIA', texto: 'ASIA' },
+    { id: 'LONDON', texto: 'LONDON' },
+    { id: 'NY_AM', texto: 'NY AM' },
+    { id: 'NY_LUNCH', texto: 'NY LUNCH' },
+    { id: 'NY_PM', texto: 'NY PM' },
+    { id: 'OUTSIDE', texto: 'FUERA de sesion' },
+  ];
+
+  const [ajustes, setAjustes] = useState<AjustesAperturas | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.ajustesAperturas().then(setAjustes).catch(() => setError('no se pudieron leer'));
+  }, []);
+
+  if (error) return <div className="panel"><div className="note">{error}</div></div>;
+  if (!ajustes) return <div className="panel"><div className="note">cargando...</div></div>;
+
+  const marcada = (id: NombreSesion) => ajustes.sesiones.includes(id);
+
+  function alternar(id: NombreSesion) {
+    if (!ajustes) return;
+
+    const siguiente = marcada(id)
+      ? ajustes.sesiones.filter((x) => x !== id)
+      : [...ajustes.sesiones, id];
+
+    // Quitar la ultima dejaria la pantalla en blanco. El servidor vuelve a
+    // todas en ese caso y aqui se refleja lo que el servidor devuelva, no lo
+    // que se pidio: asi las dos partes no pueden discrepar.
+    setAjustes({ ...ajustes, sesiones: siguiente });
+    api.guardarAjustesAperturas({ sesiones: siguiente }).then(setAjustes).catch(() => {});
+  }
+
+  return (
+    <div className="panel">
+      <h2>Aperturas</h2>
+
+      <div className="note" style={{ marginBottom: 10, lineHeight: 1.55 }}>
+        Que sesiones se ensenian en la pestana Aperturas, por si quiere centrarse en algunas.
+        <br />
+        <b>Ocultar una NO cambia los numeros de las demas.</b> El reparto se sigue calculando
+        sobre las seis, porque un porcentaje que cambiara segun lo que tenga marcado no serviria
+        para comparar dos dias.
+      </div>
+
+      <div className="filters">
+        {NOMBRES.map((s) => (
+          <label key={s.id} title={s.id === 'OUTSIDE' ? 'Todo lo que pasa fuera de las cinco killzones. Suele ser la fila mas grande.' : undefined}>
+            <input type="checkbox" checked={marcada(s.id)} onChange={() => alternar(s.id)} />
+            {' '}{s.texto}
+          </label>
+        ))}
+      </div>
+
+      <div className="note" style={{ marginTop: 10 }}>
+        La temporalidad del grafico ({ajustes.velaMin < 60 ? `${ajustes.velaMin}m` : `${ajustes.velaMin / 60}h`})
+        se cambia en la propia pestana, encima del grafico, y se recuerda desde ahi.
+      </div>
     </div>
   );
 }
