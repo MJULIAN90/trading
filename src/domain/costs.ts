@@ -87,7 +87,10 @@ export interface OperationCosts {
 
 export type EnrichedOperation = Operation & OperationCosts;
 
-function ticksOf(op: Operation): { ticks: number | null; points: number | null; tickValue: number | null } {
+function ticksOf(
+  op: Operation,
+  rawGross: number,
+): { ticks: number | null; points: number | null; tickValue: number | null } {
   const spec = instrumentOf(op.symbol);
   if (!spec) return { ticks: null, points: null, tickValue: null };
 
@@ -96,8 +99,10 @@ function ticksOf(op: Operation): { ticks: number | null; points: number | null; 
   // Los ticks salen del PnL y no de (salida - entrada), porque con entradas
   // parciales los precios guardados son medias ponderadas y la resta no cuadra.
   // El PnL si es exacto -se calcula con el flujo de caja de TODOS los fills del
-  // ciclo, no con esas dos medias-, asi que se invierte desde ahi.
-  const perContract = op.max_quantity > 0 ? op.gross_pnl / (tickValue * op.max_quantity) : null;
+  // ciclo, no con esas dos medias-, asi que se invierte desde ahi. Se usa el
+  // bruto original, no `gross_pnl`, porque en base neta ese campo ya lleva la
+  // comision restada y volver a aplicarla falsearia los ticks.
+  const perContract = op.max_quantity > 0 ? rawGross / (tickValue * op.max_quantity) : null;
 
   return {
     ticks: perContract === null ? null : Number(perContract.toFixed(1)),
@@ -121,17 +126,25 @@ export function applyCosts(
   basis: 'gross' | 'net' = 'net',
 ): EnrichedOperation[] {
   return ops.map((op) => {
-    const { ticks, points, tickValue } = ticksOf(op);
+    // Si la operacion ya viene enriquecida por `applyCosts`, su `gross_pnl`
+    // puede llevar la base neta y haber perdido el bruto original. Se recupera
+    // de `rawGrossPnl` para que aplicar costes dos veces sea idempotente y no
+    // reste la comision otra vez.
+    const yaEnriquecida = op as Partial<OperationCosts>;
+    const rawGross =
+      typeof yaEnriquecida.rawGrossPnl === 'number' ? yaEnriquecida.rawGrossPnl : op.gross_pnl;
+
+    const { ticks, points, tickValue } = ticksOf(op, rawGross);
 
     // Ida y vuelta se cobra sobre el tamano maximo alcanzado: si escalaste a 4
     // contratos, pagaste 4 entradas y 4 salidas.
     const commission = Number((settings.commissionPerContract * op.max_quantity).toFixed(2));
-    const netPnl = Number((op.gross_pnl - commission).toFixed(2));
+    const netPnl = Number((rawGross - commission).toFixed(2));
 
     return {
       ...op,
-      gross_pnl: basis === 'net' ? netPnl : op.gross_pnl,
-      rawGrossPnl: op.gross_pnl,
+      gross_pnl: basis === 'net' ? netPnl : rawGross,
+      rawGrossPnl: rawGross,
       ticks,
       points,
       tickValue,

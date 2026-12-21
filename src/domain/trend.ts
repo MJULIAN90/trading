@@ -1,5 +1,6 @@
 import { db } from '../db/index.js';
-import { normalizeSymbol, barsVersion } from './bars.js';
+import { barsVersion } from './bars.js';
+import { resolveBarsSymbolAround } from './contracts.js';
 import { marketOffsetAt } from './clock.js';
 
 /**
@@ -134,9 +135,11 @@ interface Series {
 
 const cache = new Map<string, Series>();
 
-function seriesFor(symbol: string): Series {
-  const sym = normalizeSymbol(symbol);
-
+/**
+ * `symbol` llega ya resuelto por `resolveBarsSymbolAround`; no se repite la
+ * resolucion dentro para no duplicar consultas por operacion.
+ */
+function seriesFor(sym: string): Series {
   // La huella evita rearmar los marcos en cada peticion y, a la vez, evita
   // servir velas viejas cuando la ingesta ha anadido minutos nuevos. Ver
   // `barsVersion` en `bars.ts`: la marca vieja recorria el indice entero.
@@ -206,7 +209,7 @@ function readAt(candles: Candle[], ts: number, lookback: number): TrendRead | nu
 }
 
 export function trendAt(symbol: string, ts: number): TrendSnapshot {
-  const s = seriesFor(symbol);
+  const s = seriesFor(resolveBarsSymbolAround(symbol, ts));
   return {
     weekly: readAt(s.weekly, ts, LOOKBACK.weekly),
     daily: readAt(s.daily, ts, LOOKBACK.daily),

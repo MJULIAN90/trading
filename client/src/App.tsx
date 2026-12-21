@@ -28,6 +28,7 @@ import YahooPanel from './components/YahooPanel';
 import AperturasPanel from './components/AperturasPanel';
 import { EarningsStrip } from './components/EarningsStrip';
 import { ScalperPanel } from './components/ScalperPanel';
+import { BacktestPanel } from './components/BacktestPanel';
 import { ReportPanel } from './components/ReportPanel';
 import { SessionDrawdownPanel } from './components/SessionDrawdownPanel';
 import { GlobalPanel } from './components/GlobalPanel';
@@ -263,6 +264,7 @@ type Tab =
   | 'scalper'
   | 'aperturas'
   | 'costes'
+  | 'backtest'
   | 'ajustes';
 
 interface Seccion {
@@ -303,6 +305,9 @@ const SECCIONES: Seccion[] = [
       // posicion, y meter una nueva en medio mueve todas las demas bajo la mano.
       { id: 'aperturas', label: 'Aperturas' },
       { id: 'costes', label: 'Costes y recorrido' },
+      // Backtest va al final por lo mismo: es la ultima en llegar y las
+      // pestanas se recuerdan por posicion.
+      { id: 'backtest', label: 'Backtest' },
     ],
   },
   { grupo: null, items: [{ id: 'ajustes', label: 'Ajustes' }] },
@@ -809,6 +814,14 @@ export default function App() {
               <CostPanel costs={data.costs} excursion={data.excursion} settings={data.costSettings} />
               <ScratchPanel data={data.scratch} operations={data.count} />
             </>
+          )}
+
+          {/* Sin `filters`: el backtest simula sobre velas de mercado con su
+              propia configuracion, no sobre las operaciones del diario. */}
+          {tab === 'backtest' && (
+            <Boundary nombre="Backtest">
+              <BacktestPanel />
+            </Boundary>
           )}
 
           </Boundary>

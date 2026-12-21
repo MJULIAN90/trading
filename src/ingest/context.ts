@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { CONTEXT_DIR } from '../config.js';
 import { db } from '../db/index.js';
+import { registerContractSymbols } from '../domain/contractCatalog.js';
+import { canonicalSymbol } from '../domain/instruments.js';
 
 /**
  * Lee el log que escriben los indicadores. Formato JSONL: una linea JSON por
@@ -31,6 +33,7 @@ function ingestOneFile(path: string): Promise<{ read: number; added: number; bad
     let added = 0;
     let bad = 0;
     const pending: Array<[number, string, string, string]> = [];
+    const originales = new Set<string>();
 
     const rl = createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity });
 
@@ -42,9 +45,10 @@ function ingestOneFile(path: string): Promise<{ read: number; added: number; bad
       try {
         const obj = JSON.parse(trimmed) as Record<string, unknown>;
         const ts = Number(obj.ts);
-        const symbol = String(obj.symbol ?? '');
+        const symbol = canonicalSymbol(String(obj.symbol ?? ''));
         const event = String(obj.event ?? '');
         if (!Number.isFinite(ts) || !symbol || !event) throw new Error('campos minimos ausentes');
+        originales.add(String(obj.symbol));
         pending.push([ts, symbol, event, trimmed]);
       } catch {
         bad++;
@@ -53,6 +57,10 @@ function ingestOneFile(path: string): Promise<{ read: number; added: number; bad
 
     rl.on('close', () => {
       const run = target.transaction(() => {
+        // El nombre original queda en el catalogo como alias; en la tabla la
+        // fila se guarda con el contrato canonico y la clave unica evita pisar
+        // una fecha ya escrita por otra fuente.
+        registerContractSymbols(target, originales);
         for (const row of pending) {
           if (insert.run(...row).changes > 0) added++;
         }

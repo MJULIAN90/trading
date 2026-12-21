@@ -1,5 +1,5 @@
 import { db } from '../db/index.js';
-import { normalizeSymbol } from './bars.js';
+import { resolveBarsSymbol } from './contracts.js';
 import { instrumentOf } from './instruments.js';
 import type { Operation } from './metrics.js';
 
@@ -53,13 +53,15 @@ export function excursionOf(op: Operation): Excursion {
   // entre medias: sin este margen, 13 de las 86 se quedaban sin MAE.
   const BAR_MARGIN_MS = 60_000;
 
+  const symbol = resolveBarsSymbol(op.symbol, op.opened_at - BAR_MARGIN_MS, op.closed_at);
+
   const row = db()
     .prepare(
       `SELECT MIN(l) AS low, MAX(h) AS high, COUNT(*) AS n
          FROM bars
         WHERE symbol = ? AND ts BETWEEN ? AND ?`,
     )
-    .get(normalizeSymbol(op.symbol), op.opened_at - BAR_MARGIN_MS, op.closed_at) as
+    .get(symbol, op.opened_at - BAR_MARGIN_MS, op.closed_at) as
     | { low: number | null; high: number | null; n: number }
     | undefined;
 

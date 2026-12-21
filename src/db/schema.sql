@@ -125,6 +125,33 @@ CREATE TABLE IF NOT EXISTS bars (
 
 CREATE INDEX IF NOT EXISTS idx_bars_ts ON bars (ts);
 
+-- ---------------------------------------------------------------------------
+-- Catalogo de contratos y alias de simbolo.
+--
+-- El vencimiento cambia cada trimestre y cada fuente lo escribe distinto:
+-- `/MNQH27:XCME`, `F.US.MNQH27`, `MNQH27`. En `bars`, `context_snapshots`,
+-- `operations` y `fills` se guarda siempre el contrato canonico (`MNQH27`),
+-- sin fuente ni exchange y conservando la raiz (`MNQ` no pisa `NQ`).
+-- Esta tabla conserva ademas los nombres originales como alias para reconocer
+-- cualquier simbolo viejo o nuevo que llegue por API.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS contracts (
+  contract_id TEXT PRIMARY KEY,       -- MNQH27, MNQZ26
+  root        TEXT NOT NULL,          -- MNQ
+  expiry      TEXT NOT NULL,          -- H27
+  updated_at  INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_contracts_root ON contracts (root);
+
+CREATE TABLE IF NOT EXISTS contract_symbols (
+  symbol      TEXT PRIMARY KEY,       -- simbolo tal como vive en bars/operations/fills
+  contract_id TEXT NOT NULL REFERENCES contracts (contract_id) ON DELETE CASCADE,
+  updated_at  INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_contract_symbols_contract ON contract_symbols (contract_id);
+
 -- Clave/valor interno. De momento solo el cursor de derivacion de bars, para no
 -- releer los 111.000 snapshots en cada ingesta.
 CREATE TABLE IF NOT EXISTS meta (

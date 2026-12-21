@@ -34,19 +34,81 @@ const TABLE: Record<string, Instrument> = {
   GC: { root: 'GC', name: 'Oro', tickSize: 0.1, pointValue: 100 },
 };
 
+export interface ParsedContract {
+  /** Identidad canonica sin fuente ni exchange: MNQH27, MNQZ26. */
+  contractId: string;
+  /** Raiz del instrumento: MNQ, MES, NQ. */
+  root: string;
+  /** Codigo de mes CME: F, G, H, J, K, M, N, Q, U, V, X, Z. */
+  monthCode: string;
+  /** Ano con los digitos que traiga el simbolo: 26, 27. */
+  year: string;
+  /** Vencimiento corto: H27. */
+  expiry: string;
+}
+
+/**
+ * Parte un simbolo en (raiz, mes, ano) ignorando la fuente.
+ *
+ * Acepta los formatos que ya hay en la base y los que puedan aparecer:
+ * `/MNQH27:XCME`, `F.US.MNQH27`, `MNQH27`. El contrato canonico conserva el
+ * codigo corto completo (`MNQH27`) y no se confunde con la raiz (`MNQ`).
+ */
+export function shortContractSymbol(symbol: string): string {
+  const withoutExchange = symbol.split(':')[0] ?? symbol;
+  const parts = withoutExchange.split('.');
+  return (parts[parts.length - 1] ?? withoutExchange)
+    .trim()
+    .toUpperCase()
+    .replace(/^\/+/, '');
+}
+
+/**
+ * `null` si el simbolo no tiene forma de contrato con vencimiento. Un simbolo
+ * como `MNQ` o `AAPL` no se inventa un vencimiento: se queda sin contrato.
+ */
+export function parseContract(symbol: string): ParsedContract | null {
+  const short = shortContractSymbol(symbol);
+  const match = /^([A-Z][A-Z0-9]*?)([FGHJKMNQUVXZ])(\d{1,2})$/.exec(short);
+  if (!match) return null;
+
+  const [, root, monthCode, year] = match;
+  if (!root || !monthCode || !year) return null;
+
+  return {
+    contractId: short,
+    root,
+    monthCode,
+    year,
+    expiry: `${monthCode}${year}`,
+  };
+}
+
+/**
+ * Nombre canonico con el que se guarda un simbolo en la base.
+ *
+ * Si tiene forma de contrato (`/MNQZ26:XCME`, `F.US.MNQZ26`, `MNQZ26`), el
+ * canonico es el contrato completo sin fuente ni exchange: `MNQZ26`. Conserva
+ * la raiz, asi que `MNQZ26` y `NQZ26` -micro y mini- nunca se mezclan. Para
+ * simbolos sin vencimiento se quita igualmente la fuente y el exchange.
+ */
+export function canonicalSymbol(symbol: string): string {
+  return parseContract(symbol)?.contractId ?? shortContractSymbol(symbol);
+}
+
 /**
  * Quita el codigo de vencimiento del final: MNQZ26 -> MNQ, F.US.ENQZ26 -> ENQ.
- * El vencimiento son siempre una letra de mes mas dos digitos de ano.
+ * El vencimiento son siempre una letra de mes mas uno o dos digitos de ano.
  */
 export function instrumentRoot(symbol: string): string {
+  const parsed = parseContract(symbol);
+  if (parsed) return parsed.root;
+
   // Quantower no siempre usa el mismo nombre. La cuenta de AMP llega como
   // `F.US.MNQZ26`; la de MyFundedFutures, como `/MNQZ26:XCME`. Si no se quita
   // el sufijo de exchange, el root sale `/MNQZ26:XCME` y no coincide con
   // ninguna especificacion: ticks, valor del punto y PnL se quedan a null.
-  const withoutExchange = symbol.split(':')[0] ?? symbol;
-  const parts = withoutExchange.split('.');
-  const short = (parts[parts.length - 1] ?? withoutExchange).trim().toUpperCase();
-  return short.replace(/^\/+/, '').replace(/[FGHJKMNQUVXZ]\d{1,2}$/, '') || short;
+  return shortContractSymbol(symbol);
 }
 
 /**

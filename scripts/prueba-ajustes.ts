@@ -83,7 +83,7 @@ check(
 // Que `resolverCuentas` devuelva bien la lista no basta: lo que importa es que
 // `listOperations` la use, y un `IN ()` con la lista vacia no devuelve nada.
 const { db } = await import('../src/db/index.js');
-const { listOperations } = await import('../src/domain/metrics.js');
+const { listOperations, dayStats, byDay, byWeekday } = await import('../src/domain/metrics.js');
 
 const meter = (id: string, ts: number) =>
   db()
@@ -109,6 +109,57 @@ check(
   'un IN () devolveria cero y el tablero saldria en blanco',
 );
 check('una cuenta que no existe no devuelve nada', listOperations({ accounts: ['ZZZ'] }).length === 0);
+
+// --- 6. el filtro de fechas va por jornada de mercado (18:00 a 17:00 NY) -----
+//
+// La jornada del 17 de diciembre de 2026 (EST, UTC-5) empieza el 16 a las
+// 18:00 NY y termina el 17 a las 17:00 NY. El filtro Desde/Hasta debe cortar
+// por esa jornada y no por el dia natural: si no, se pierde Asia de la noche
+// anterior y el calendario deja de cuadrar con las metricas.
+{
+  const meterDia = (id: string, ts: number) =>
+    db()
+      .prepare(
+        `INSERT INTO operations (symbol, opened_at, closed_at, direction, entry_price, exit_price,
+           max_quantity, fills_count, gross_pnl, duration_sec, session, market_hour, is_real,
+           first_fill_id, last_fill_id, account_id)
+         VALUES ('MNQZ26', ?, ?, 'LONG', 1, 1, 1, 2, 10, 60, 'NY_AM', 10, 0, ?, ?, 'DIA')`,
+      )
+      .run(ts, ts + 1000, `dia-${id}`, `dia-${id}-fin`);
+
+  const nocheAntes = Date.parse('2026-12-16T19:00:00-05:00'); // jornada 17
+  const antesCierre = Date.parse('2026-12-17T16:59:00-05:00'); // jornada 17
+  const cierre = Date.parse('2026-12-17T17:00:00-05:00'); // jornada 17
+  const despuesRolo = Date.parse('2026-12-17T18:00:00-05:00'); // jornada 18
+  const manana = Date.parse('2026-12-18T09:00:00-05:00'); // jornada 18
+  for (const [id, ts] of [
+    ['noche', nocheAntes],
+    ['antes', antesCierre],
+    ['cierre', cierre],
+    ['rolo', despuesRolo],
+    ['manana', manana],
+  ] as const) meterDia(id, ts);
+
+  const del17 = listOperations({ accounts: ['DIA'], from: '2026-12-17', to: '2026-12-17' });
+  check('Desde/Hasta 17 incluye la noche anterior de Asia', del17.length === 3, String(del17.length));
+  check('  y deja fuera lo abierto a las 18:00 NY del 17', !del17.some((o) => o.opened_at === despuesRolo));
+  check('  e incluye hasta las 17:00 NY exactas', del17.some((o) => o.opened_at === cierre));
+
+  const del18 = listOperations({ accounts: ['DIA'], from: '2026-12-18', to: '2026-12-18' });
+  check('la jornada 18 empieza a las 18:00 NY del 17', del18.length === 2, String(del18.length));
+  check('  con las dos horas esperadas', del18.some((o) => o.opened_at === despuesRolo) && del18.some((o) => o.opened_at === manana));
+  check('Hasta 17 no incluye nada del 18', listOperations({ accounts: ['DIA'], to: '2026-12-17' }).length === 3);
+
+  const todasDia = listOperations({ accounts: ['DIA'] });
+  check('byDay agrupa por jornada de mercado 18-17', byDay(todasDia).map((d) => d.key).join(',') === '2026-12-17,2026-12-18');
+  const stats = dayStats(todasDia);
+  check('dayStats tambien: dos jornadas y ninguna perdida', stats.tradedDays === 2 && stats.greenDays === 2, JSON.stringify(stats));
+  check(
+    'byWeekday usa la jornada: jueves 17 y viernes 18',
+    byWeekday(todasDia).find((d) => d.key === 4)?.summary.operations === 3 &&
+      byWeekday(todasDia).find((d) => d.key === 5)?.summary.operations === 2,
+  );
+}
 
 console.log('\nbase temporal:', process.env.JOURNAL_DB);
 

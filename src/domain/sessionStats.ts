@@ -1,5 +1,6 @@
 import { db } from '../db/index.js';
-import { normalizeSymbol, barsVersion } from './bars.js';
+import { barsVersion } from './bars.js';
+import { resolveBarsSymbol } from './contracts.js';
 import { instrumentOf } from './instruments.js';
 import { sessionOf, type SessionName } from './sessions.js';
 import { boundedCache } from './boundedCache.js';
@@ -173,7 +174,7 @@ export interface SessionStatsOptions {
 const cache = boundedCache<SessionStatsReport>(16);
 
 export function sessionStats(symbol: string, options: SessionStatsOptions = {}): SessionStatsReport {
-  const sym = normalizeSymbol(symbol);
+  const sym = resolveBarsSymbol(symbol);
 
   const horizonMin = Math.max(1, Math.min(240, Math.round(options.horizonMin ?? HORIZON_MIN)));
   const stopPct = Math.max(0.1, Math.min(0.99, options.stopPct ?? 0.75));

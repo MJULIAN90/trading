@@ -1,5 +1,6 @@
 import { db } from '../db/index.js';
-import { normalizeSymbol, barsVersion } from './bars.js';
+import { barsVersion } from './bars.js';
+import { resolveBarsSymbolAround } from './contracts.js';
 import { marketOffsetAt } from './clock.js';
 import { excursionOf } from './excursion.js';
 import type { Operation } from './metrics.js';
@@ -102,9 +103,12 @@ interface Series {
 
 const cache = new Map<string, Series>();
 
-function seriesFor(symbol: string): Series {
-  const sym = normalizeSymbol(symbol);
-
+/**
+ * `symbol` ya viene resuelto por `resolveBarsSymbolAround`: no se vuelve a
+ * resolver aqui. Repetir la resolucion anadia una consulta por operacion y
+ * multiplicaba por dos el coste del panel.
+ */
+function seriesFor(sym: string): Series {
   // `barsVersion` y no un COUNT(*): la marca vieja costaba 6,72 ms por
   // llamada y esta funcion se llama una vez por operacion. Ver el comentario
   // de `barsVersion` en `bars.ts`.
@@ -207,7 +211,7 @@ function lastClosedIndex(ends: number[], ts: number): number {
 }
 
 export function patternAt(symbol: string, ts: number): PatternRead | null {
-  const { candles, ends } = seriesFor(symbol);
+  const { candles, ends } = seriesFor(resolveBarsSymbolAround(symbol, ts));
   const i = lastClosedIndex(ends, ts);
   if (i < 1) return null;
 

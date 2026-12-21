@@ -1,12 +1,15 @@
 import { db } from '../db/index.js';
-import { barsWindow, normalizeSymbol, type Bar } from './bars.js';
+import { barsWindow, type Bar } from './bars.js';
+import { resolveBarsSymbol } from './contracts.js';
 import { marketOffsetAt } from './clock.js';
 import { DEFAULT_CHART } from './prefs.js';
 import { SESSIONS } from './sessions.js';
 import { patternAt, type PatternRead } from './pattern.js';
+import { instrumentOf } from './instruments.js';
 import { statFor, type SessionStat } from './sessionStats.js';
 import { marketHour, sessionOf } from './sessions.js';
 import { trendAt, type TrendSnapshot } from './trend.js';
+import { chartZones, type ChartZones } from './zones.js';
 
 /**
  * Reconstruccion del grafico de una operacion.
@@ -50,6 +53,11 @@ export interface Replay {
   sessionStat: SessionStat | null;
   /** Minutos transcurridos desde que abrio la killzone. null si entro fuera. */
   minutesIntoSession: number | null;
+  /**
+   * Maximo/minimo/medio y POC/VAH/VAL aproximados de la jornada, la jornada
+   * anterior, la killzone y la propia operacion. Ver `zones.ts`.
+   */
+  zones: ChartZones;
   /** Velas pedidas frente a velas encontradas: si no cuadra, hubo hueco de captura. */
   coverage: {
     before: number;
@@ -184,10 +192,13 @@ export function replay(
 
   const openedAt = Number(op.opened_at);
   const closedAt = Number(op.closed_at);
-  const symbol = normalizeSymbol(String(op.symbol));
 
   const from = openedAt - beforeMin * 60_000;
   const to = closedAt + afterMin * 60_000;
+
+  // El simbolo exacto de la operacion manda si tiene velas en la ventana; si
+  // no, se usa otro alias del mismo contrato. Ver `contracts.ts`.
+  const symbol = resolveBarsSymbol(String(op.symbol), from, to);
 
   // El limite se calcula sobre velas de UN minuto, que es lo que hay guardado:
   // para 180 velas de 4h hacen falta 43.200. Se deja un margen porque el
@@ -232,6 +243,16 @@ export function replay(
     timeframe,
     sessionStat: statFor(symbol, sessionOf(openedAt)),
     minutesIntoSession: minutesIntoSession(openedAt),
+    zones: chartZones(
+      symbol,
+      instrumentOf(symbol)?.tickSize ?? 0,
+      openedAt,
+      {
+        from: openedAt,
+        to: closedAt,
+      },
+      bars[0]?.ts,
+    ),
     coverage: {
       before: beforeMin,
       after: afterMin,

@@ -1,4 +1,6 @@
 import { db } from '../db/index.js';
+import { canonicalSymbol } from './instruments.js';
+import { syncContractCatalog } from './contractCatalog.js';
 
 /**
  * Derivacion de la tabla `bars` a partir de los snapshots crudos, y consulta de
@@ -24,14 +26,15 @@ export interface Bar {
 }
 
 /**
- * Quantower nombra las operaciones con el identificador completo del contrato
- * (`F.US.MNQZ26`) y el indicador escribe el nombre corto (`MNQZ26`). Sin esto,
- * cruzar operaciones con velas no encuentra nada y el grafico sale vacio sin
- * decir por que.
+ * Nombre canonico de un simbolo para guardar y consultar velas.
+ *
+ * Quantower y el indicador escriben el mismo contrato de varias formas
+ * (`/MNQZ26:XCME`, `F.US.MNQZ26`, `MNQZ26`). Todas se guardan bajo el contrato
+ * canonico (`MNQZ26`), sin fuente ni exchange, para que el historico no quede
+ * repartido en series distintas. La raiz se conserva: `MNQ` y `NQ` no chocan.
  */
 export function normalizeSymbol(symbol: string): string {
-  const parts = symbol.split('.');
-  return (parts[parts.length - 1] ?? symbol).trim().toUpperCase();
+  return canonicalSymbol(symbol);
 }
 
 function getMeta(key: string): string | null {
@@ -96,6 +99,10 @@ export function barsVersion(symbol: string): string {
  * 111.000 en cada ingesta tardaria segundos cada 15, que es justo lo que hay que
  * evitar en algo que corre en bucle.
  *
+ * Cada vela se guarda bajo el contrato canonico (`MNQZ26`, no `/MNQZ26:XCME`) y
+ * nunca pisa una fecha ya escrita: si dos fuentes traen el mismo instante, la
+ * primera que llego manda (`ON CONFLICT DO NOTHING`).
+ *
  * `force` vuelve a empezar desde cero: util si se anade una columna nueva y hay
  * que rellenarla con lo que ya estaba guardado.
  */
@@ -135,13 +142,7 @@ export function refreshBars(force = false): { scanned: number; written: number }
        @base_avg_range, @base_max_abs_delta, @base_typical_abs_delta, @base_avg_trade_size,
        @book_bid_size, @book_ask_size, @book_pulled
      )
-     ON CONFLICT (symbol, ts) DO UPDATE SET
-       o = excluded.o, h = excluded.h, l = excluded.l, c = excluded.c,
-       buy = COALESCE(excluded.buy, bars.buy),
-       sell = COALESCE(excluded.sell, bars.sell),
-       delta = COALESCE(excluded.delta, bars.delta),
-       max_one_trade = COALESCE(excluded.max_one_trade, bars.max_one_trade),
-       base_typical_abs_delta = COALESCE(excluded.base_typical_abs_delta, bars.base_typical_abs_delta)`,
+     ON CONFLICT (symbol, ts) DO NOTHING`,
   );
 
   let written = 0;
@@ -165,7 +166,7 @@ export function refreshBars(force = false): { scanned: number; written: number }
       const base = p.baseline ?? null;
       const book = p.book ?? null;
 
-      insert.run({
+      const info = insert.run({
         symbol: normalizeSymbol(row.symbol),
         ts: row.ts,
         o: bar.o,
@@ -189,7 +190,7 @@ export function refreshBars(force = false): { scanned: number; written: number }
         book_pulled: book?.pulledLevels ?? null,
       });
 
-      written++;
+      if (info.changes > 0) written++;
     }
 
     setMeta(CURSOR_KEY, String(lastId));
@@ -203,10 +204,21 @@ export function refreshBars(force = false): { scanned: number; written: number }
 
   run();
 
+  // Si entraron velas nuevas puede haber un contrato o un alias nuevo. Se
+  // actualiza el catalogo aqui y no en cada consulta: asi el historial no paga
+  // el recorrido cuando la ingesta no ha movido nada.
+  if (written > 0) syncContractCatalog(target);
+
   return { scanned: rows.length, written };
 }
 
-/** Velas de un simbolo dentro de una ventana de tiempo, en orden cronologico. */
+/**
+ * Velas de un simbolo dentro de una ventana de tiempo, en orden cronologico.
+ *
+ * `symbol` es el nombre exacto con el que vive la serie en `bars`; quien tenga
+ * un simbolo de operacion debe resolverlo antes con `resolveBarsSymbol`. No se
+ * vuelve a normalizar aqui porque el resolver puede devolver un alias legado.
+ */
 export function barsWindow(symbol: string, from: number, to: number, limit = 1500): Bar[] {
   const rows = db()
     .prepare(
@@ -218,7 +230,7 @@ export function barsWindow(symbol: string, from: number, to: number, limit = 150
         ORDER BY ts
         LIMIT ?`,
     )
-    .all(normalizeSymbol(symbol), from, to, limit) as any[];
+    .all(symbol, from, to, limit) as any[];
 
   return rows.map((r) => {
     const bid = r.book_bid_size ?? 0;

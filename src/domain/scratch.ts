@@ -1,5 +1,5 @@
 import { db } from '../db/index.js';
-import { normalizeSymbol } from './bars.js';
+import { resolveBarsSymbol } from './contracts.js';
 import { instrumentOf } from './instruments.js';
 import type { EnrichedOperation } from './costs.js';
 
@@ -75,9 +75,10 @@ export function scratchReport(
     const spec = instrumentOf(op.symbol);
     if (!spec) continue;
 
+    const symbol = resolveBarsSymbol(op.symbol, op.closed_at, op.closed_at + horizon);
     const rows = db()
       .prepare('SELECT h, l FROM bars WHERE symbol = ? AND ts BETWEEN ? AND ? ORDER BY ts')
-      .all(normalizeSymbol(op.symbol), op.closed_at, op.closed_at + horizon) as Array<{
+      .all(symbol, op.closed_at, op.closed_at + horizon) as Array<{
       h: number;
       l: number;
     }>;

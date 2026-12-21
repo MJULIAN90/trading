@@ -40,6 +40,8 @@ import { reaccion } from '../domain/reaction.js';
 import { sessionStats } from '../domain/sessionStats.js';
 import { patternStudy } from '../domain/study.js';
 import { patternGrid } from '../domain/grid.js';
+import { backtestCandles, runBacktest } from '../domain/backtest.js';
+import { runBacktestLeaderboard } from '../domain/backtestLeaderboard.js';
 import { accounts } from '../domain/metrics.js';
 import {
   allOperationTags,
@@ -370,7 +372,10 @@ app.get('/api/report', async (req) => {
   // reciente. Se valida la FORMA aqui; si la fecha no existe en los datos, el
   // informe sale vacio para ese dia, que es la respuesta correcta.
   const ancla = typeof q.ancla === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(q.ancla) ? q.ancla : undefined;
-  return informe(loadOperations(q), periodo, getCostSettings(), ancla);
+  // `informe` aplica las comisiones por su cuenta. Se le pasan las operaciones
+  // crudas: si recibiera las de `loadOperations`, en base neta ya traerian la
+  // comision restada en `gross_pnl` y el informe la restaria una segunda vez.
+  return informe(listOperations(parseFilter(q)), periodo, getCostSettings(), ancla);
 });
 
 app.get('/api/equity', async (req) => {
@@ -576,6 +581,34 @@ app.get('/api/study/grid', async (req) => {
     horizonMin: Number(q.horizonMin) || 60,
     minSamples: Number(q.minSamples) || 120,
   });
+});
+
+/**
+ * Laboratorio de backtest sobre velas de 5 minutos.
+ *
+ * A diferencia de los estudios de `patterns` y `grid`, aqui se elige una regla
+ * completa (sesion, horario, direccion, patron, objetivo, stop y limites) y se
+ * simula sobre todo el historico de velas del simbolo. No mira las operaciones
+ * reales: es mercado puro y no depende de los filtros de la barra superior.
+ */
+app.get('/api/backtest', async (req) => {
+  const q = req.query as Record<string, unknown>;
+  const symbol = typeof q.symbol === 'string' && q.symbol ? q.symbol : defaultSymbol();
+  return runBacktest(symbol, q);
+});
+
+/** Ranking exploratorio de variantes completas del backtest. */
+app.get('/api/backtest/leaderboard', async (req) => {
+  const q = req.query as { symbol?: string };
+  const symbol = typeof q.symbol === 'string' && q.symbol ? q.symbol : defaultSymbol();
+  return runBacktestLeaderboard(symbol);
+});
+
+/** Velas M5 alrededor de una operación simulada para ver el recorrido. */
+app.get('/api/backtest/candles', async (req) => {
+  const q = req.query as Record<string, unknown>;
+  const symbol = typeof q.symbol === 'string' && q.symbol ? q.symbol : defaultSymbol();
+  return backtestCandles(symbol, q);
 });
 
 /**

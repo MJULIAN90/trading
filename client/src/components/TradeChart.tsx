@@ -8,8 +8,9 @@ import {
   type UTCTimestamp,
 } from 'lightweight-charts';
 import { useEffect, useRef, useState } from 'react';
-import type { ChartPrefs, Replay } from '../api';
+import type { ChartPrefs, ChartZoneId, Replay } from '../api';
 import { displayOffsetAt } from '../format';
+import { drawZoneLines } from './zoneLines';
 
 /**
  * Grafico de una operacion: velas, donde entraste, donde saliste, y el delta de
@@ -21,6 +22,9 @@ import { displayOffsetAt } from '../format';
  */
 
 const MINUTE = 60;
+
+const clockWithSeconds = (ms: number) =>
+  new Date(ms + displayOffsetAt(ms) * 3600_000).toISOString().slice(11, 19);
 
 /**
  * Colores de cada killzone, los mismos que usa KillZones en el grafico de
@@ -94,6 +98,10 @@ export function TradeChart({
   prefs: ChartPrefs;
 }) {
   const [showSessions, setShowSessions] = useState(prefs.showSessions);
+  const [zoneId, setZoneId] = useState<ChartZoneId>('ventana');
+  const [showRange, setShowRange] = useState(true);
+  const [showProfile, setShowProfile] = useState(true);
+  const zone = data.zones?.[zoneId] ?? null;
   const box = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
 
@@ -316,6 +324,11 @@ export function TradeChart({
       title: 'entrada',
     });
 
+    // Niveles de analisis (jornada, sesion o la propia operacion). Se dibujan
+    // con el mismo perfil aproximado del backtest; si no hay volumen, la
+    // leyenda lo dice y solo aparecen maximo/minimo/medio.
+    drawZoneLines(candles, zone, { range: showRange, profile: showProfile });
+
     // La linea de salida NO se crea aqui. La pone y la quita el efecto del
     // recorte, que es el unico que sabe si la reproduccion ha llegado ya a
     // ese momento. Con `cut` en null la pone de inmediato, asi que sin tocar
@@ -337,6 +350,28 @@ export function TradeChart({
       exitBar,
       exitLine: null,
     };
+
+    // Las flechas C/V y la linea de salida son la operacion, no niveles de
+    // analisis: tienen que seguir ahi al apagar max/min o POC, o al cambiar de
+    // zona. Este efecto reconstruye el grafico entero en esos cambios, asi que
+    // se pintan aqui y no solo en el efecto de recorte (que no vuelve a correr
+    // si `cut` y `data` no cambian). Si hay una reproduccion a medias, se
+    // respeta el mismo corte que aplica el efecto de recorte.
+    const nInicial = Math.min(cut ?? data.bars.length, data.bars.length);
+    if (nInicial >= 1) {
+      const hastaInicial = candleData[nInicial - 1]!.time;
+      candles.setMarkers(markers.filter((m) => m.time <= hastaInicial));
+      if (nInicial > exitBar) {
+        play.current.exitLine = candles.createPriceLine({
+          price: op.exit_price,
+          color: op.netPnl >= 0 ? '#2ecc71' : '#e74c3c',
+          lineWidth: 1,
+          lineStyle: 2,
+          axisLabelVisible: true,
+          title: 'salida',
+        });
+      }
+    }
 
     // Las killzones van como una capa de fondo dibujada a mano sobre el canvas
     // del grafico. lightweight-charts no tiene rectangulos por tiempo, y la
@@ -504,6 +539,9 @@ export function TradeChart({
     data,
     offsetHours,
     showSessions,
+    zone,
+    showRange,
+    showProfile,
     JSON.stringify(prefs.emas),
     // Sin estos, cambiar un margen en ajustes no se veria hasta recargar: el
     // grafico se construye una vez dentro de este efecto.
@@ -712,6 +750,28 @@ export function TradeChart({
           killzones
         </label>
         {' · '}
+        <label
+          title="Zona de referencia para los niveles de precio. Por defecto, Desde 1.ª vela visible calcula POC, área de valor y rango solo con velas cerradas desde la primera vela cargada en el gráfico hasta la entrada (sin velas posteriores); si no hay velas visibles previas, usa el inicio de la sesión como respaldo. Jornada, jornada anterior y sesión también usan solo velas cerradas antes de la entrada. Operación resume el tramo entrada-salida."
+        >
+          zona{' '}
+          <select value={zoneId} onChange={(e) => setZoneId(e.target.value as ChartZoneId)}>
+            <option value="ventana">Desde 1.ª vela visible</option>
+            <option value="jornada">Jornada</option>
+            <option value="jornada_anterior">Jornada anterior</option>
+            <option value="sesion">Sesión</option>
+            <option value="operacion">Operación</option>
+          </select>
+        </label>
+        {' · '}
+        <label className="kz-toggle">
+          <input type="checkbox" checked={showRange} onChange={(e) => setShowRange(e.target.checked)} />
+          máx/mín/medio
+        </label>
+        <label className="kz-toggle">
+          <input type="checkbox" checked={showProfile} onChange={(e) => setShowProfile(e.target.checked)} />
+          POC/valor
+        </label>
+        {' · '}
         {data.bars.length} velas de {data.timeframe >= 60 ? `${data.timeframe / 60}h` : `${data.timeframe}m`} ·{' '}
         {data.symbol}
         {prefs.emas.some((e) => e.on) && (
@@ -739,6 +799,43 @@ export function TradeChart({
             larga. Solo por debajo de un tercio hay de verdad un hueco. */}
         {data.coverage.found < data.coverage.expected * 0.33 && (
           <> · <span style={{ color: '#f1c40f' }}>faltan velas en la captura de ese tramo</span></>
+        )}
+      </div>
+      <div className="op-ejecuciones">
+        <b>Ejecuciones reales:</b>{' '}
+        {data.fills.slice(0, 10).map((f, i) => (
+          <span key={`${f.ts}:${f.side}:${i}`}>
+            {i > 0 ? ' · ' : ''}
+            {f.side === 0 ? 'C' : 'V'} {f.quantity} @ {f.price.toFixed(2)} ({clockWithSeconds(f.ts)})
+          </span>
+        ))}
+        {data.fills.length > 10 ? ` · +${data.fills.length - 10} más` : ''}
+        <span className="note">
+          {' '}
+          — cada marca C/V se coloca en la vela que contiene la hora del fill; el precio es el de la ejecución real, no
+          se fuerza a la apertura ni al cierre de la vela.
+        </span>
+      </div>
+      <div className="zone-resumen">
+        {!zone ? (
+          <span className="note">Sin velas capturadas para la zona elegida.</span>
+        ) : (
+          <>
+            <b>{zone.label}</b> · máx {zone.high.toFixed(2)} · mín {zone.low.toFixed(2)} · medio{' '}
+            {zone.mid.toFixed(2)} · {zone.bars} velas
+            {zone.poc !== null ? (
+              <>
+                {' '}· POC {zone.poc.toFixed(2)} · VAH {zone.vah?.toFixed(2) ?? '—'} · VAL{' '}
+                {zone.val?.toFixed(2) ?? '—'} (
+                {zone.volumeBars === zone.bars
+                  ? `${zone.volumeBars} velas con volumen`
+                  : `${zone.volumeBars} de ${zone.bars} velas con volumen; el POC usa solo esas`}
+                ; perfil aproximado, no nativo por precio)
+              </>
+            ) : (
+              <> · sin volumen en las velas de este tramo: POC/área de valor no disponible</>
+            )}
+          </>
         )}
       </div>
     </>

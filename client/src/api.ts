@@ -473,6 +473,25 @@ export interface SessionStat {
   expectancyError: number;
 }
 
+export type ChartZoneId = 'ventana' | 'jornada' | 'jornada_anterior' | 'sesion' | 'operacion';
+
+export interface ChartZone {
+  id: ChartZoneId;
+  label: string;
+  from: number;
+  to: number;
+  high: number;
+  low: number;
+  mid: number;
+  poc: number | null;
+  vah: number | null;
+  val: number | null;
+  bars: number;
+  volumeBars: number;
+}
+
+export type ChartZones = Record<ChartZoneId, ChartZone | null>;
+
 export interface Replay {
   /** Sin `review`: ese calculo solo lo hace el listado, no el replay. */
   operation: Omit<Operation, 'review'>;
@@ -487,6 +506,7 @@ export interface Replay {
   timeframe: number;
   sessionStat: SessionStat | null;
   minutesIntoSession: number | null;
+  zones: ChartZones;
   coverage: {
     before: number;
     after: number;
@@ -938,6 +958,37 @@ export const api = {
   scalper: (f: Filters, target: number, stop: number, horizon: number) =>
     get<ScalperReport>(`/api/scalper?${qs(f, { target, stop, horizon })}`),
 
+  backtest: (params: Record<string, string | number>) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== '') p.set(k, String(v));
+    }
+    return get<BacktestReport>(`/api/backtest?${p.toString()}`);
+  },
+
+  backtestLeaderboard: (symbol?: string) => {
+    const p = new URLSearchParams();
+    if (symbol) p.set('symbol', symbol);
+    const qs2 = p.toString();
+    return get<BacktestRankingReport>(`/api/backtest/leaderboard${qs2 ? `?${qs2}` : ''}`);
+  },
+
+  backtestCandles: (params: {
+    symbol: string;
+    around: number;
+    before?: number;
+    after?: number;
+    emaFast?: number;
+    emaSlow?: number;
+    exitTs?: number;
+  }) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null && v !== '') p.set(k, String(v));
+    }
+    return get<BacktestCandlesReport>(`/api/backtest/candles?${p.toString()}`);
+  },
+
   reaccion: () => get<ReaccionReport>('/api/reaction'),
 
   saveEarningsSettings: async (next: EarningsSettings) => {
@@ -1024,6 +1075,190 @@ export interface ScalperReport {
     ticksPorOp: number | null;
     ambiguasPct: number | null;
   }>;
+}
+
+export type BacktestDirection = 'LONG' | 'SHORT';
+export type BacktestDirectionChoice = BacktestDirection | 'H1' | 'DIARIA';
+export type BacktestSession = 'TODAS' | 'ASIA' | 'LONDON' | 'NY_AM' | 'NY_LUNCH' | 'NY_PM' | 'OUTSIDE';
+export type BacktestExitReason = 'objetivo' | 'stop' | 'gestion' | 'tiempo' | 'fin_de_datos' | 'cierre_m5';
+export type BacktestExitMode = 'barreras' | 'siguiente_vela' | 'gestion_m5';
+export type BacktestManageMode = 'be' | 'intermedio' | 'maximo';
+export type BacktestEmaFilter = 'ninguno' | 'precio' | 'alineadas';
+export type BacktestH1Filter = 'ninguno' | 'a_favor';
+export type BacktestH1Basis = 'en_curso' | 'cerrada';
+export type BacktestDailyFilter = 'ninguno' | 'a_favor';
+export type BacktestDailyBasis = 'en_curso' | 'cerrada';
+export type BacktestVolumeProfile = 'ninguno' | 'poc' | 'valor';
+export type BacktestVolumeProfileBasis = 'anterior' | 'en_curso';
+
+export interface BacktestConfig {
+  symbol: string;
+  from?: string;
+  to?: string;
+  session: BacktestSession;
+  fromTime?: string;
+  toTime?: string;
+  direction: BacktestDirectionChoice;
+  pattern: string;
+  dailyFilter: BacktestDailyFilter;
+  dailyBasis: BacktestDailyBasis;
+  emaFilter: BacktestEmaFilter;
+  emaFast: number;
+  emaSlow: number;
+  volumeProfile: BacktestVolumeProfile;
+  volumeProfileBasis: BacktestVolumeProfileBasis;
+  exitMode: BacktestExitMode;
+  manageMode: BacktestManageMode;
+  manageStartTicks: number;
+  manageTrailTicks: number;
+  h1Filter: BacktestH1Filter;
+  h1Basis: BacktestH1Basis;
+  targetTicks: number;
+  stopTicks: number;
+  hold: number;
+  maxSession: number;
+  maxDay: number;
+  lossSession: number;
+  lossDay: number;
+  commission: number;
+  slippage: number;
+}
+
+export interface BacktestTrade {
+  id: number;
+  signalTs: number;
+  entryTs: number;
+  exitTs: number;
+  direction: BacktestDirection;
+  entryPrice: number;
+  exitPrice: number;
+  stopPrice: number;
+  targetPrice: number;
+  exitReason: BacktestExitReason;
+  ambiguous: boolean;
+  grossPnl: number;
+  commission: number;
+  netPnl: number;
+  ticks: number;
+  netTicks: number;
+  barsHeld: number;
+  marketDate: string;
+  session: string;
+}
+
+export interface BacktestSummary {
+  signals: number;
+  trades: number;
+  wins: number;
+  losses: number;
+  breakeven: number;
+  winRate: number | null;
+  grossPnl: number;
+  commission: number;
+  netPnl: number;
+  profitFactor: number | null;
+  expectancy: number | null;
+  avgWin: number | null;
+  avgLoss: number | null;
+  medianNet: number | null;
+  medianTicks: number | null;
+  avgTicks: number | null;
+  maxDrawdown: number;
+  days: number;
+  avgDurationMin: number | null;
+  ambiguous: number;
+  ambiguousPct: number | null;
+  unresolved: number;
+}
+
+export interface BacktestSessionRow {
+  session: string;
+  trades: number;
+  wins: number;
+  winRate: number | null;
+  netPnl: number;
+  profitFactor: number | null;
+  medianNet: number | null;
+}
+
+export interface BacktestReport {
+  config: BacktestConfig;
+  data: {
+    symbol: string;
+    rawBars: number;
+    fiveMinuteBars: number;
+    completeFiveMinuteBars: number;
+    from: number;
+    to: number;
+    tickSize: number;
+    tickValue: number;
+    pointValue: number;
+  };
+  symbols: Array<{ symbol: string; bars: number; from: number; to: number }>;
+  summary: BacktestSummary;
+  equity: Array<{ ts: number; pnl: number; cumulative: number }>;
+  bySession: BacktestSessionRow[];
+  trades: BacktestTrade[];
+  skipped: { busy: number; limits: number; noData: number };
+}
+
+export interface BacktestCandle {
+  ts: number;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+  delta: number | null;
+  complete: boolean;
+  emaFast: number | null;
+  emaSlow: number | null;
+}
+
+export interface BacktestCandlesReport {
+  symbol: string;
+  bars: BacktestCandle[];
+  zones: ChartZones;
+}
+
+export interface BacktestRankingRow {
+  rank: number;
+  id: string;
+  name: string;
+  family: 'Asia' | 'NY AM' | 'Londres' | 'Todas';
+  rule: string;
+  trades: number;
+  winRate: number | null;
+  profitFactor: number | null;
+  netPnl: number;
+  maxDrawdown: number;
+  avgDurationMin: number | null;
+  days: number;
+  netPerDay: number | null;
+  expectancy: number | null;
+  medianNet: number | null;
+}
+
+export interface BacktestRankingReport {
+  symbol: string;
+  generatedAt: number;
+  data: {
+    symbol: string;
+    rawBars: number;
+    fiveMinuteBars: number;
+    completeFiveMinuteBars: number;
+    from: number;
+    to: number;
+  };
+  contracts: number;
+  commission: number;
+  slippage: number;
+  tested: number;
+  ranked: number;
+  discarded: number;
+  minTrades: number;
+  top: number;
+  sortBy: 'netPnl';
+  rows: BacktestRankingRow[];
 }
 
 export interface EarningsSettings {

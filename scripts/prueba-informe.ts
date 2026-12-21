@@ -27,6 +27,7 @@ import { join } from 'node:path';
 process.env.JOURNAL_DB = join(mkdtempSync(join(tmpdir(), 'tj-inf-')), 'prueba.db');
 
 const { informe } = await import('../src/domain/report.js');
+const { applyCosts } = await import('../src/domain/costs.js');
 const { sessionOf } = await import('../src/domain/sessions.js');
 const metrics = await import('../src/domain/metrics.js');
 
@@ -94,6 +95,46 @@ function op(fechaNY: string, horaNY: string, pnlPorContrato: number, lotes = 1):
   check('el bruto es el bruto', r.gross === 200, `${r.gross}`);
   check('la comision son 2 contratos x $1', r.commission === 2, `${r.commission}`);
   check('y el neto es la resta, una sola vez', r.net === 198, `${r.net}`);
+}
+
+// --- 2b. recibir operaciones ya en neto no vuelve a quitar comisiones --------
+//
+// El endpoint del informe ya no debe pasarle a `informe` operaciones que
+// salieron de `applyCosts`, pero ademas `applyCosts` tiene que ser idempotente:
+// si le llega una operacion ya enriquecida en base neta, `gross_pnl` es el neto
+// y el bruto original solo sigue en `rawGrossPnl`.
+{
+  const config = { commissionPerContract: 1, dailyLossLimit: 0 };
+  const ops = [op('2026-10-19', '10:00', 100, 2)]; // +$200 brutos, 2 contratos
+  const unaVez = applyCosts(ops, config, 'net');
+
+  check(
+    'en neto el bruto original se conserva aparte',
+    unaVez[0]!.gross_pnl === 198 && unaVez[0]!.netPnl === 198 && unaVez[0]!.rawGrossPnl === 200,
+    `${unaVez[0]!.gross_pnl}/${unaVez[0]!.netPnl}/${unaVez[0]!.rawGrossPnl}`,
+  );
+
+  const dosVeces = applyCosts(unaVez, config, 'net');
+  check(
+    'aplicar costes dos veces no resta la comision de nuevo',
+    dosVeces[0]!.rawGrossPnl === 200 &&
+      dosVeces[0]!.commission === 2 &&
+      dosVeces[0]!.netPnl === 198 &&
+      dosVeces[0]!.gross_pnl === 198,
+    `${dosVeces[0]!.rawGrossPnl}/${dosVeces[0]!.commission}/${dosVeces[0]!.netPnl}/${dosVeces[0]!.gross_pnl}`,
+  );
+  check(
+    'y los ticks siguen saliendo del bruto original',
+    dosVeces[0]!.ticks === unaVez[0]!.ticks,
+    `${unaVez[0]!.ticks} -> ${dosVeces[0]!.ticks}`,
+  );
+
+  const r = informe(unaVez, 'diario', config);
+  check(
+    'el informe con operaciones ya en neto no resta dos veces',
+    r.gross === 200 && r.commission === 2 && r.net === 198,
+    `${r.gross}/${r.commission}/${r.net}`,
+  );
 }
 
 // --- 3. la semana va de lunes a viernes --------------------------------------

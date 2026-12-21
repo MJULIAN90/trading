@@ -1,6 +1,6 @@
 import { CONTEXT_BAR_SECONDS } from '../config.js';
 import { db } from '../db/index.js';
-import { normalizeSymbol } from './bars.js';
+import { resolveBarsSymbolAround } from './contracts.js';
 
 /**
  * Lo que el indicador graba en cada cierre de vela. Son features crudas: la
@@ -65,8 +65,12 @@ export function snapshotAt(
     // NINGUNA operacion, y el fallo era silencioso: no daba error, simplemente
     // devolvia null y toda la lectura de flujo (absorcion, libro cargado,
     // liquidez retirandose) no se activaba nunca en ninguna operacion.
+    //
+    // Si el formato de la operacion no es el que se capturo, se busca el alias
+    // del mismo contrato que tenga velas cerca de este instante.
+    const resolved = resolveBarsSymbolAround(symbol, ts);
     conditions.push('symbol = ?');
-    params.push(normalizeSymbol(symbol));
+    params.push(resolved);
   }
 
   if (barSeconds !== null) {

@@ -1,7 +1,8 @@
 import type { Database } from 'better-sqlite3';
 import { REAL_TRADING_SINCE } from '../config.js';
 import { db, openReadOnly } from '../db/index.js';
-import { instrumentOf } from '../domain/instruments.js';
+import { registerContractSymbols, syncContractCatalog } from '../domain/contractCatalog.js';
+import { canonicalSymbol, instrumentOf } from '../domain/instruments.js';
 import { marketDate, marketHour, sessionOf } from '../domain/sessions.js';
 
 /**
@@ -155,11 +156,17 @@ export function ingestQuantower(tradesDbPath: string): IngestResult {
   const fillsEnFuente = new Set(rows.map((r) => String(r.trade_id)));
   const iniciosDeCiclo = new Set<string>();
 
+  // Se guarda el contrato canonico, no el nombre de la fuente: `/MNQZ26:XCME`
+  // y `F.US.MNQZ26` son el mismo contrato y en la base van bajo `MNQZ26`.
+  // Los nombres originales quedan como alias en el catalogo.
+  registerContractSymbols(target, rows.map((r) => String(r.symbol_id)));
+
   const run = target.transaction(() => {
     for (const r of rows) {
+      const symbol = canonicalSymbol(String(r.symbol_id));
       const info = insertFill.run({
         trade_id: String(r.trade_id),
-        symbol: r.symbol_id,
+        symbol,
         account_id: r.account_id === null ? null : String(r.account_id),
         ts: ticksToMs(BigInt(r.time)),
         price: Number(r.price),
@@ -203,7 +210,8 @@ export function ingestQuantower(tradesDbPath: string): IngestResult {
 
       // La clave separa por cuenta y simbolo: dos posiciones abiertas a la vez
       // son dos ciclos independientes, aunque sus fills lleguen intercalados.
-      const clave = `${r.account_id ?? ''}|${r.symbol_id}`;
+      const symbol = canonicalSymbol(String(r.symbol_id));
+      const clave = `${r.account_id ?? ''}|${symbol}`;
       let ciclo = ciclos.get(clave);
       if (!ciclo) {
         ciclo = { position: 0, current: null };
@@ -215,7 +223,7 @@ export function ingestQuantower(tradesDbPath: string): IngestResult {
         // no se borra mientras la posicion no se cierre.
         iniciosDeCiclo.add(String(r.trade_id));
         ciclo.current = {
-          symbol: r.symbol_id,
+          symbol,
           openedAt: ts,
           direction: side === 0 ? 'LONG' : 'SHORT',
           entryPrice: Number(r.price),
@@ -312,6 +320,7 @@ export function ingestQuantower(tradesDbPath: string): IngestResult {
   });
 
   run();
+  syncContractCatalog(target);
 
   const resellado = restampReal();
   const recalculadas = recomputarPnl();

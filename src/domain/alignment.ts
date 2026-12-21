@@ -1,6 +1,7 @@
 import { db } from '../db/index.js';
 import type { EnrichedOperation } from './costs.js';
-import { normalizeSymbol, barsVersion } from './bars.js';
+import { barsVersion } from './bars.js';
+import { resolveBarsSymbolAround } from './contracts.js';
 
 /**
  * Alineacion con la pila de medias en VARIOS marcos a la vez.
@@ -109,9 +110,11 @@ function buildFrame(rows: Array<{ ts: number; c: number }>, minutes: number): Fr
   return { opens, closes, emas: PERIODS.map((p) => emaSeries(closes, p)) };
 }
 
-function seriesFor(symbol: string): Series {
-  const sym = normalizeSymbol(symbol);
-
+/**
+ * `symbol` llega ya resuelto por `resolveBarsSymbolAround`; resolverlo otra vez
+ * dentro hacia dos consultas por operacion sin cambiar el resultado.
+ */
+function seriesFor(sym: string): Series {
   // Ver `barsVersion` en `bars.ts`: la marca vieja recorria el indice entero.
   const stamp = barsVersion(sym);
   const hit = cache.get(sym);
@@ -171,7 +174,10 @@ function stackDir(frame: Frame, i: number): 1 | -1 | 0 {
 }
 
 export function alignmentAt(symbol: string, ts: number, direction: string): AlignmentRead {
-  const series = seriesFor(symbol);
+  // La serie exacta puede haber dejado de capturarse antes de esta operacion.
+  // Se elige la que tenga velas cerca del instante concreto, no solo la que
+  // exista en algun momento del historico.
+  const series = seriesFor(resolveBarsSymbolAround(symbol, ts));
   const quiere = direction === 'LONG' ? 1 : -1;
 
   const out = { m1: null, m15: null, h1: null, h4: null, favor: 0, contra: 0, conDatos: 0 } as AlignmentRead;

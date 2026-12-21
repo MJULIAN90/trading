@@ -1,4 +1,5 @@
-import { barsWindow, normalizeSymbol, type Bar } from './bars.js';
+import { barsWindow, type Bar } from './bars.js';
+import { resolveBarsSymbol } from './contracts.js';
 import { instrumentOf } from './instruments.js';
 import type { Operation } from './metrics.js';
 
@@ -64,7 +65,7 @@ export function simular(op: Operation, cfg: ScalperConfig, cargadas?: Bar[]): Re
   // las mismas 573 operaciones, y sin esto volvia a pedir y a construir las
   // mismas 350 velas catorce veces. Tres millones de objetos para contestar
   // una pregunta que solo cambia el precio del objetivo.
-  const velas = cargadas ?? barsWindow(normalizeSymbol(op.symbol), desde, hasta, 20_000);
+  const velas = cargadas ?? barsWindow(resolveBarsSymbol(op.symbol, desde, hasta), desde, hasta, 20_000);
   if (velas.length === 0) return 'sin_velas';
 
   const signo = op.direction === 'LONG' ? 1 : -1;
@@ -204,15 +205,9 @@ export function scalperReport(ops: Operation[], cfg: ScalperConfig = DEFAULT_SCA
   // agrupa por killzone.
   const velasDe = new Map<number, Bar[]>();
   for (const op of ops) {
-    velasDe.set(
-      op.id,
-      barsWindow(
-        normalizeSymbol(op.symbol),
-        op.opened_at - 60_000,
-        op.opened_at + cfg.horizonMin * 60_000,
-        20_000,
-      ),
-    );
+    const desde = op.opened_at - 60_000;
+    const hasta = op.opened_at + cfg.horizonMin * 60_000;
+    velasDe.set(op.id, barsWindow(resolveBarsSymbol(op.symbol, desde, hasta), desde, hasta, 20_000));
   }
 
   const resultados = ops.map((op) => simular(op, cfg, velasDe.get(op.id)));

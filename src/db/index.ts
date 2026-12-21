@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import { REGLAS_DE_ARRANQUE } from '../domain/autotagsSeed.js';
+import { canonicalizeStoredSymbols, syncContractCatalog } from '../domain/contractCatalog.js';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -432,6 +433,16 @@ function migrate(target: Database.Database): void {
     target.prepare("INSERT INTO meta (key, value) VALUES ('tag_rules_semilla', ?)").run(String(n));
     console.log(`[etiquetas] ${n} reglas de arranque escritas en tag_rules`);
   }
+
+  // Pasa a nombre canonico de contrato los simbolos que ya existian. En bases
+  // migradas no hace nada; en una copia vieja unifica `/MNQZ26:XCME` y
+  // `MNQZ26` sin pisar las fechas ya guardadas.
+  canonicalizeStoredSymbols(target);
+
+  // El catalogo se rellena/actualiza con los simbolos que ya existen. Corre en
+  // cada arranque porque es barato -una decena de series, no una fila por vela-
+  // y asi una base restaurada o importada de otro equipo queda al dia sola.
+  syncContractCatalog(target);
 }
 
 /** Abre la base de Quantower en solo lectura. Nunca escribimos ahi. */
