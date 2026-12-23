@@ -1100,6 +1100,11 @@ export interface BacktestConfig {
   toTime?: string;
   direction: BacktestDirectionChoice;
   pattern: string;
+  patternTimeframe: 'm5' | 'm15';
+  minFavor: number;
+  h1NoContra: boolean;
+  avoidLongAfterBearishSweep: boolean;
+  onePerM15: boolean;
   dailyFilter: BacktestDailyFilter;
   dailyBasis: BacktestDailyBasis;
   emaFilter: BacktestEmaFilter;
@@ -1115,11 +1120,15 @@ export interface BacktestConfig {
   h1Basis: BacktestH1Basis;
   targetTicks: number;
   stopTicks: number;
+  stopMode: 'fijo' | 'cola_m1' | 'cola_m1_tope';
   hold: number;
   maxSession: number;
   maxDay: number;
   lossSession: number;
   lossDay: number;
+  maxOpsH1: number;
+  maxLossH1: number;
+  maxConsecLoss: number;
   commission: number;
   slippage: number;
 }
@@ -1136,6 +1145,7 @@ export interface BacktestTrade {
   targetPrice: number;
   exitReason: BacktestExitReason;
   ambiguous: boolean;
+  clipped: boolean;
   grossPnl: number;
   commission: number;
   netPnl: number;
@@ -1169,6 +1179,7 @@ export interface BacktestSummary {
   ambiguous: number;
   ambiguousPct: number | null;
   unresolved: number;
+  clipped: number;
 }
 
 export interface BacktestSessionRow {
@@ -1226,11 +1237,14 @@ export interface BacktestRankingRow {
   name: string;
   family: 'Asia' | 'NY AM' | 'Londres' | 'Todas';
   rule: string;
+  bestConfig?: string;
+  config: Record<string, string | number>;
   trades: number;
   winRate: number | null;
   profitFactor: number | null;
   netPnl: number;
   maxDrawdown: number;
+  worstDay: number;
   avgDurationMin: number | null;
   days: number;
   netPerDay: number | null;

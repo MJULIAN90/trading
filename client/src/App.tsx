@@ -29,6 +29,7 @@ import AperturasPanel from './components/AperturasPanel';
 import { EarningsStrip } from './components/EarningsStrip';
 import { ScalperPanel } from './components/ScalperPanel';
 import { BacktestPanel } from './components/BacktestPanel';
+import { TopAnalisisPanel } from './components/TopAnalisisPanel';
 import { ReportPanel } from './components/ReportPanel';
 import { SessionDrawdownPanel } from './components/SessionDrawdownPanel';
 import { GlobalPanel } from './components/GlobalPanel';
@@ -265,7 +266,8 @@ type Tab =
   | 'aperturas'
   | 'costes'
   | 'backtest'
-  | 'ajustes';
+  | 'ajustes'
+  | 'top';
 
 interface Seccion {
   /** null = va suelta, sin titulo de grupo. */
@@ -311,6 +313,9 @@ const SECCIONES: Seccion[] = [
     ],
   },
   { grupo: null, items: [{ id: 'ajustes', label: 'Ajustes' }] },
+  // Seccion propia y al final: analizar una estrategia del top 10 con su detalle
+  // operacion por operacion, sin mezclarla con el formulario del backtest.
+  { grupo: 'Estrategias', items: [{ id: 'top', label: 'Analizar top 10' }] },
 ];
 
 const TABS: Tab[] = SECCIONES.flatMap((s) => s.items.map((i) => i.id));
@@ -821,6 +826,12 @@ export default function App() {
           {tab === 'backtest' && (
             <Boundary nombre="Backtest">
               <BacktestPanel />
+            </Boundary>
+          )}
+
+          {tab === 'top' && (
+            <Boundary nombre="Analizar top 10">
+              <TopAnalisisPanel />
             </Boundary>
           )}
 

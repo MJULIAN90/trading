@@ -2512,7 +2512,7 @@ tbody tr.apagada { opacity: 0.5; }
 .bt-ranking .bt-tabla-cab > div { min-width: 0; }
 .bt-ranking-sub { display: block; margin-top: 4px; }
 .bt-rank-scroll { overflow-x: auto; margin-top: 10px; }
-.bt-rank-tabla { font-size: 12px; min-width: 1060px; }
+.bt-rank-tabla { font-size: 12px; min-width: 1160px; }
 .bt-rank-tabla th { white-space: nowrap; }
 .bt-rank-tabla td { padding: 6px 8px; vertical-align: top; }
 .bt-rank-nombre { align-items: center; display: flex; flex-wrap: wrap; gap: 5px; }
@@ -2540,3 +2540,57 @@ tbody tr.apagada { opacity: 0.5; }
 .bt-rank-tabla tbody tr.bt-rank-top td { background: rgba(90, 170, 255, 0.035); }
 .bt-rank-tabla tbody tr.bt-rank-top td:first-child { color: var(--info); font-weight: 700; }
 .bt-rank-tabla tbody tr:hover td { background: rgba(255, 255, 255, 0.045); }
+.bt-rank-idonea {
+  color: var(--ink-2);
+  font-size: 10px;
+  line-height: 1.45;
+  margin-top: 3px;
+  max-width: 430px;
+  white-space: normal;
+}
+.bt-idoneas {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-top: 10px;
+  background: var(--panel-2);
+}
+.bt-idoneas h4 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-2);
+}
+.bt-idonea {
+  color: var(--ink-1);
+  font-size: 11px;
+  line-height: 1.5;
+  margin: 0 0 6px;
+  padding-left: 10px;
+  border-left: 2px solid var(--line);
+}
+.bt-top-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0;
+}
+.bt-top-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  text-align: left;
+  width: 100%;
+}
+.bt-top-item.on {
+  border-color: var(--info);
+  background: rgba(90, 170, 255, 0.08);
+}
+.bt-top-datos {
+  color: var(--ink-muted);
+  font-size: 11px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}

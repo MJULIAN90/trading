@@ -3,8 +3,9 @@ import { barsVersion, barsBySymbol, normalizeSymbol } from './bars.js';
 import { boundedCache } from './boundedCache.js';
 import { marketOffsetAt } from './clock.js';
 import { getCostSettings } from './costs.js';
-import { instrumentOf } from './instruments.js';
+import { instrumentOf, type Instrument } from './instruments.js';
 import { marketDate, marketHour, sessionOf, type SessionName } from './sessions.js';
+import { alignmentAt } from './alignment.js';
 import { chartZones, type ChartZones } from './zones.js';
 import {
   addBarToVolumeProfile,
@@ -48,6 +49,8 @@ export type BacktestDailyFilter = 'ninguno' | 'a_favor';
 export type BacktestDailyBasis = 'en_curso' | 'cerrada';
 export type BacktestVolumeProfile = 'ninguno' | 'poc' | 'valor';
 export type BacktestVolumeProfileBasis = 'anterior' | 'en_curso';
+/** Stop de la trampa 2: fijo, cola de la primera M1 o cola con tope. */
+export type BacktestStopMode = 'fijo' | 'cola_m1' | 'cola_m1_tope';
 
 export const BACKTEST_PATTERNS = [
   {
@@ -119,6 +122,16 @@ export const BACKTEST_PATTERNS = [
     id: 'barrido_bajista',
     label: 'Barrido de maximos',
     help: 'Perforo el maximo anterior y cerro por debajo de el.',
+  },
+  {
+    id: 'barrido_a_favor',
+    label: 'Barrido a favor de la direccion',
+    help: 'Barrido de minimos si la operacion es larga; barrido de maximos si es corta. Con marco M15 usa la vela cerrada de 15 m.',
+  },
+  {
+    id: 'trampa2',
+    label: 'Trampa 2: H1 fuerte + 1.ª M1 en contra',
+    help: 'La H1 cerrada tiene cuerpo >= 50% de su rango y cierra en el 25% extremo. La primera M1 de la hora siguiente va en la direccion de la H1, cierra en contra y devuelve al menos la mitad de su rango. Entra al cierre de esa M1, sale al cierre de la primera M5 y usa el stop configurado. No usa el marco del patron ni el filtro EMA/H1 normal.',
   },
   {
     id: 'cierre_alto',
@@ -193,6 +206,7 @@ export const BACKTEST_PATTERNS = [
 ] as const;
 
 export type BacktestPattern = (typeof BACKTEST_PATTERNS)[number]['id'];
+export type BacktestPatternTimeframe = 'm5' | 'm15';
 
 export const BACKTEST_SESSIONS: BacktestSession[] = [
   'TODAS',
@@ -210,7 +224,9 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const FIVE_MS = 5 * 60_000;
+const M15_MS = 15 * 60_000;
 const HOUR_MS = 60 * 60_000;
+const MIN_MS = 60_000;
 
 export interface BacktestConfig {
   symbol: string;
@@ -221,6 +237,19 @@ export interface BacktestConfig {
   toTime?: string;
   direction: BacktestDirectionChoice;
   pattern: BacktestPattern;
+  /** Marco del patron: M5 (por defecto) o M15 (vela de 15 m ya cerrada). */
+  patternTimeframe: BacktestPatternTimeframe;
+  /**
+   * Filtros de alineacion multi-marco (M1/M15/H1/H4 con EMA 8/21/55/200).
+   * `minFavor` exige al menos esos marcos a favor; `h1NoContra` descarta si
+   * el marco H1 esta explicitamente en contra.
+   */
+  minFavor: number;
+  h1NoContra: boolean;
+  /** No comprar largos si la ultima vela M15 cerrada fue barrido_bajista. */
+  avoidLongAfterBearishSweep: boolean;
+  /** Un solo intento por vela de 15 minutos (hueco de entrada). */
+  onePerM15: boolean;
   dailyFilter: BacktestDailyFilter;
   dailyBasis: BacktestDailyBasis;
   emaFilter: BacktestEmaFilter;
@@ -238,11 +267,20 @@ export interface BacktestConfig {
   h1Basis: BacktestH1Basis;
   targetTicks: number;
   stopTicks: number;
+  /** Solo se usa con el patron `trampa2`. */
+  stopMode: BacktestStopMode;
   hold: number;
   maxSession: number;
   maxDay: number;
   lossSession: number;
+  /** Tope duro diario en neto: la operacion que cruza -lossDay se corta en -lossDay. */
   lossDay: number;
+  /** Maximo de operaciones por hora de reloj (0 = sin tope). */
+  maxOpsH1: number;
+  /** Maximo de operaciones perdedoras por hora de reloj (0 = sin tope). */
+  maxLossH1: number;
+  /** Parar la jornada tras N perdidas consecutivas (0 = sin tope). */
+  maxConsecLoss: number;
   commission: number;
   slippage: number;
 }
@@ -259,6 +297,8 @@ export interface BacktestTrade {
   targetPrice: number;
   exitReason: BacktestExitReason;
   ambiguous: boolean;
+  /** True si la operacion se corto en el tope duro diario. */
+  clipped: boolean;
   grossPnl: number;
   commission: number;
   netPnl: number;
@@ -292,6 +332,8 @@ export interface BacktestSummary {
   ambiguous: number;
   ambiguousPct: number | null;
   unresolved: number;
+  /** Operaciones cortadas en el tope duro diario. */
+  clipped: number;
 }
 
 export interface BacktestSessionRow {
@@ -380,6 +422,8 @@ interface Series {
   stamp: string;
   raw: RawBar[];
   fives: FiveBar[];
+  m15Ends: number[];
+  m15Codes: M15Code[];
   ema20: Array<number | null>;
   avgRange14: Array<number | null>;
   h1Current: Array<1 | -1 | 0>;
@@ -387,6 +431,17 @@ interface Series {
   dailyCurrent: Array<1 | -1 | 0>;
   dailyClosed: Array<1 | -1 | 0>;
   previousProfiles?: PreviousProfiles;
+}
+
+type M15Code = 'barrido_alcista' | 'barrido_bajista' | 'otro';
+
+interface M15Candle {
+  ts: number;
+  end: number;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
 }
 
 const cache = boundedCache<Series>(4);
@@ -409,6 +464,16 @@ function numberIn(value: unknown, fallback: number, min: number, max: number, in
   return integer ? clipped : round2(clipped);
 }
 
+function boolIn(value: unknown, fallback = false): boolean {
+  if (value === undefined || value === null || value === '') return fallback;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return value !== 0;
+  const s = String(value).trim().toLowerCase();
+  if (s === '1' || s === 'true' || s === 'si' || s === 'sí' || s === 'on') return true;
+  if (s === '0' || s === 'false' || s === 'no' || s === 'off') return false;
+  return fallback;
+}
+
 function parseConfig(symbol: string, input: Record<string, unknown>): BacktestConfig {
   const sym = normalizeSymbol(symbol);
   const fromRaw = typeof input.from === 'string' ? input.from.trim() : '';
@@ -417,11 +482,13 @@ function parseConfig(symbol: string, input: Record<string, unknown>): BacktestCo
   const toTimeRaw = typeof input.toTime === 'string' ? input.toTime.trim() : '';
   const sessionRaw = typeof input.session === 'string' ? input.session : 'TODAS';
   const patternRaw = typeof input.pattern === 'string' ? input.pattern : 'ninguno';
+  const patternTimeframe: BacktestPatternTimeframe = input.patternTimeframe === 'm15' ? 'm15' : 'm5';
   const emaFilterRaw = typeof input.emaFilter === 'string' ? input.emaFilter : 'ninguno';
   const exitModeRaw = typeof input.exitMode === 'string' ? input.exitMode : 'barreras';
   const manageModeRaw = typeof input.manageMode === 'string' ? input.manageMode : 'intermedio';
   const h1FilterRaw = typeof input.h1Filter === 'string' ? input.h1Filter : 'ninguno';
   const h1BasisRaw = typeof input.h1Basis === 'string' ? input.h1Basis : 'en_curso';
+  const stopModeRaw = typeof input.stopMode === 'string' ? input.stopMode : 'fijo';
   const dailyFilterRaw = typeof input.dailyFilter === 'string' ? input.dailyFilter : 'ninguno';
   const volumeProfileRaw = typeof input.volumeProfile === 'string' ? input.volumeProfile : 'ninguno';
 
@@ -451,6 +518,11 @@ function parseConfig(symbol: string, input: Record<string, unknown>): BacktestCo
     toTime,
     direction,
     pattern,
+    patternTimeframe,
+    minFavor: numberIn(input.minFavor, 0, 0, 4, true),
+    h1NoContra: boolIn(input.h1NoContra, false),
+    avoidLongAfterBearishSweep: boolIn(input.avoidLongAfterBearishSweep, false),
+    onePerM15: boolIn(input.onePerM15, false),
     dailyFilter: dailyFilterRaw === 'a_favor' ? 'a_favor' : 'ninguno',
     dailyBasis: input.dailyBasis === 'en_curso' ? 'en_curso' : 'cerrada',
     emaFilter,
@@ -472,14 +544,81 @@ function parseConfig(symbol: string, input: Record<string, unknown>): BacktestCo
     h1Basis: h1BasisRaw === 'cerrada' ? 'cerrada' : 'en_curso',
     targetTicks: numberIn(input.target ?? input.targetTicks, 40, 1, 1000, true),
     stopTicks: numberIn(input.stop ?? input.stopTicks, 60, 1, 1000, true),
+    stopMode:
+      stopModeRaw === 'cola_m1'
+        ? 'cola_m1'
+        : stopModeRaw === 'cola_m1_tope'
+          ? 'cola_m1_tope'
+          : 'fijo',
     hold: numberIn(input.hold ?? input.holdMin, 120, 1, 1440, true),
     maxSession: numberIn(input.maxSession, 0, 0, 500, true),
     maxDay: numberIn(input.maxDay, 0, 0, 500, true),
     lossSession: numberIn(input.lossSession, 0, 0, 100_000),
     lossDay: numberIn(input.lossDay, 0, 0, 100_000),
+    maxOpsH1: numberIn(input.maxOpsH1, 0, 0, 500, true),
+    maxLossH1: numberIn(input.maxLossH1, 0, 0, 500, true),
+    maxConsecLoss: numberIn(input.maxConsecLoss, 0, 0, 500, true),
     commission: numberIn(input.commission, getCostSettings().commissionPerContract, 0, 100),
     slippage: numberIn(input.slippage, 0, 0, 50),
   };
+}
+
+/**
+ * Velas de 15 minutos ancladas a la hora de mercado, con la misma clasificacion
+ * de barridos que usa el diario sobre las operaciones reales.
+ *
+ * Solo interesa distinguir los dos barridos y su precedencia: si una vela
+ * cumple los dos, gana barrido_alcista, igual que en `pattern.ts`.
+ */
+function buildM15(raw: RawBar[]): { ends: number[]; codes: M15Code[] } {
+  const candles: M15Candle[] = [];
+  let cur: M15Candle | null = null;
+  let key = NaN;
+
+  for (const r of raw) {
+    const k = Math.floor((r.ts + marketOffsetAt(r.ts) * 3600_000) / M15_MS);
+    if (k !== key) {
+      if (cur) candles.push(cur);
+      cur = { ts: r.ts, end: r.ts, o: r.o, h: r.h, l: r.l, c: r.c };
+      key = k;
+    } else if (cur) {
+      cur.end = r.ts;
+      cur.h = Math.max(cur.h, r.h);
+      cur.l = Math.min(cur.l, r.l);
+      cur.c = r.c;
+    }
+  }
+  if (cur) candles.push(cur);
+
+  const ends: number[] = [];
+  const codes: M15Code[] = [];
+  for (let i = 0; i < candles.length; i++) {
+    const k = candles[i]!;
+    ends.push(k.end);
+    const prev = i > 0 ? candles[i - 1] : undefined;
+    if (prev && k.l < prev.l && k.c > prev.l) codes.push('barrido_alcista');
+    else if (prev && k.h > prev.h && k.c < prev.h) codes.push('barrido_bajista');
+    else codes.push('otro');
+  }
+  return { ends, codes };
+}
+
+/** Ultima vela M15 cerrada antes o justo en `ts`, con la misma regla del diario. */
+function m15CodeAt(series: Series, ts: number): M15Code {
+  const ends = series.m15Ends;
+  let lo = 0;
+  let hi = ends.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (ends[mid]! + 60_000 <= ts) {
+      found = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return found < 0 ? 'otro' : (series.m15Codes[found] ?? 'otro');
 }
 
 function lowerBoundRaw(raw: RawBar[], ts: number): number {
@@ -728,12 +867,15 @@ function seriesFor(symbol: string): Series {
     .all(sym) as RawBar[];
 
   const fives = buildFives(raw);
+  const m15 = buildM15(raw);
   const h1 = h1Directions(fives);
   const daily = dailyDirections(fives);
   const built: Series = {
     stamp,
     raw,
     fives,
+    m15Ends: m15.ends,
+    m15Codes: m15.codes,
     ema20: emaSeries(fives.map((b) => b.c), 20),
     avgRange14: averageRangeBefore(fives),
     h1Current: h1.current,
@@ -772,6 +914,17 @@ function matchesPattern(
   const bar = series.fives[i];
   const prev = i > 0 ? series.fives[i - 1] : undefined;
   if (!bar) return false;
+  const long = direction === 'LONG';
+
+  if (cfg.patternTimeframe === 'm15') {
+    const code = m15CodeAt(series, bar.ts + FIVE_MS);
+    if (cfg.pattern === 'barrido_alcista') return code === 'barrido_alcista';
+    if (cfg.pattern === 'barrido_bajista') return code === 'barrido_bajista';
+    if (cfg.pattern === 'barrido_a_favor') {
+      return long ? code === 'barrido_alcista' : code === 'barrido_bajista';
+    }
+    return false;
+  }
 
   // Las velas anteriores solo valen si son inmediatamente anteriores. Entre
   // dias, fines de semana o huecos de datos la serie salta, y usar la ultima
@@ -800,7 +953,6 @@ function matchesPattern(
   const closePos = (bar.c - bar.l) / range;
   const bullish = bar.c > bar.o;
   const bearish = bar.c < bar.o;
-  const long = direction === 'LONG';
 
   switch (cfg.pattern) {
     case 'a_favor':
@@ -843,6 +995,11 @@ function matchesPattern(
       return prevAdjacent && bar.l < prev!.l && bar.c > prev!.l;
     case 'barrido_bajista':
       return prevAdjacent && bar.h > prev!.h && bar.c < prev!.h;
+    case 'barrido_a_favor':
+      if (!prevAdjacent) return false;
+      return long
+        ? bar.l < prev!.l && bar.c > prev!.l
+        : bar.h > prev!.h && bar.c < prev!.h;
     case 'cierre_alto':
       return closePos >= 0.8;
     case 'cierre_bajo':
@@ -1259,6 +1416,7 @@ function emptySummary(): BacktestSummary {
     ambiguous: 0,
     ambiguousPct: null,
     unresolved: 0,
+    clipped: 0,
   };
 }
 
@@ -1312,6 +1470,7 @@ function summarize(trades: BacktestTrade[], signals: number): BacktestSummary {
     ambiguous,
     ambiguousPct: round4(ambiguous / trades.length),
     unresolved: trades.filter((t) => t.exitReason === 'fin_de_datos').length,
+    clipped: trades.filter((t) => t.clipped).length,
   };
 }
 
@@ -1345,6 +1504,330 @@ function sessionRows(trades: BacktestTrade[], order: SessionName[]): BacktestSes
 
 const SESSION_ORDER: SessionName[] = ['ASIA', 'LONDON', 'NY_AM', 'NY_LUNCH', 'NY_PM', 'OUTSIDE'];
 
+interface Trap2H1 {
+  ts: number;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+  lastFiveIndex: number;
+  dir: 1 | -1;
+}
+
+/**
+ * Velas H1 cerradas y fuertes construidas a partir de las M5 completas de la
+ * hora: exactamente 12 velas contiguas, cuerpo >= 50% del rango y cierre en el
+ * 25% extremo. Devuelven la direccion de la operacion (a favor de esa H1).
+ */
+function trap2H1s(series: Series): Trap2H1[] {
+  const groups = new Map<number, Array<{ b: FiveBar; i: number }>>();
+
+  for (let i = 0; i < series.fives.length; i++) {
+    const b = series.fives[i]!;
+    if (!b.complete) continue;
+    const hk = Math.floor(b.ts / HOUR_MS);
+    let a = groups.get(hk);
+    if (!a) {
+      a = [];
+      groups.set(hk, a);
+    }
+    a.push({ b, i });
+  }
+
+  const out: Trap2H1[] = [];
+  for (const [hk, a] of [...groups.entries()].sort((x, y) => x[0] - y[0])) {
+    if (a.length !== 12) continue;
+    const start = hk * HOUR_MS;
+    let ok = true;
+    for (let k = 0; k < 12; k++) {
+      const item = a[k]!;
+      if (item.b.ts !== start + k * FIVE_MS) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) continue;
+
+    let h = -Infinity;
+    let l = Infinity;
+    for (const item of a) {
+      h = Math.max(h, item.b.h);
+      l = Math.min(l, item.b.l);
+    }
+    const o = a[0]!.b.o;
+    const c = a[11]!.b.c;
+    const range = h - l;
+    if (!(range > 0)) continue;
+    const body = Math.abs(c - o);
+    if (!(body / range >= 0.5)) continue;
+
+    const closePos = (c - l) / range;
+    let dir: 1 | -1;
+    if (c > o) {
+      if (!(closePos >= 0.75)) continue;
+      dir = 1;
+    } else if (c < o) {
+      if (!(closePos <= 0.25)) continue;
+      dir = -1;
+    } else {
+      continue;
+    }
+
+    out.push({ ts: start, o, h, l, c, lastFiveIndex: a[11]!.i, dir });
+  }
+
+  return out;
+}
+
+/**
+ * Trampa 2: entra al cierre de la primera M1 de la hora tras una H1 fuerte,
+ * sale al cierre de la primera M5 y aplica stop fijo / cola de M1 / cola con
+ * tope. Reutiliza filtros, limites y tope diario del motor normal.
+ */
+export function runTrap2(
+  cfg: BacktestConfig,
+  spec: Instrument,
+  series: Series,
+  emaFast: Array<number | null> | null,
+  emaSlow: Array<number | null> | null,
+): BacktestReport {
+  const trades: BacktestTrade[] = [];
+  const sessionCount = new Map<string, number>();
+  const dayCount = new Map<string, number>();
+  const sessionPnl = new Map<string, number>();
+  const dayPnl = new Map<string, number>();
+  const hourCount = new Map<number, number>();
+  const hourLosses = new Map<number, number>();
+  const consecLossDay = new Map<string, number>();
+  const skipped = { busy: 0, limits: 0, noData: 0 };
+
+  let signals = 0;
+  let busyUntil = -Infinity;
+  let lastEntryM15: number | null = null;
+
+  const rawByTs = new Map(series.raw.map((r) => [r.ts, r]));
+  const fiveByTs = new Map(series.fives.map((b) => [b.ts, b]));
+
+  // Perfil de volumen en curso hasta el cierre de la M5 anterior a la H1.
+  let devProfileDay: string | null = null;
+  let devProfileAcc: VolumeProfileAcc | null = null;
+  let devCursor = 0;
+  const ensureDevProfile = (ts: number): void => {
+    while (devCursor < series.fives.length && series.fives[devCursor]!.ts < ts) {
+      const b = series.fives[devCursor]!;
+      if (b.complete) {
+        const d = marketDate(b.ts);
+        if (d !== devProfileDay) {
+          devProfileDay = d;
+          devProfileAcc = newVolumeProfile(spec.tickSize);
+        }
+        addBarToVolumeProfile(devProfileAcc!, b);
+      }
+      devCursor++;
+    }
+  };
+
+  const h1s = trap2H1s(series);
+
+  for (const h of h1s) {
+    const t = h.ts + HOUR_MS;
+    const entryTs = t + MIN_MS;
+    const day = marketDate(entryTs);
+
+    if (cfg.from && day < cfg.from) continue;
+    if (cfg.to && day > cfg.to) continue;
+
+    const session = sessionOf(entryTs);
+    if (cfg.session !== 'TODAS' && session !== cfg.session) continue;
+    if (!inTimeWindow(entryTs, cfg)) continue;
+
+    let signalDir = h.dir;
+    if (cfg.direction === 'LONG' && signalDir < 0) continue;
+    if (cfg.direction === 'SHORT' && signalDir > 0) continue;
+    if (cfg.direction === 'DIARIA') {
+      const dailyDir = dailyDirectionAt(series, h.lastFiveIndex, cfg.dailyBasis);
+      if (dailyDir === 0 || dailyDir !== signalDir) continue;
+    }
+
+    const mins: RawBar[] = [];
+    let ok = true;
+    for (let k = 0; k < 5; k++) {
+      const m = rawByTs.get(t + k * MIN_MS);
+      if (!m) {
+        ok = false;
+        break;
+      }
+      mins.push(m);
+    }
+    if (!ok) continue;
+
+    const m1 = mins[0]!;
+    const r1 = m1.h - m1.l;
+    if (!(r1 > 0)) continue;
+
+    if (signalDir === 1) {
+      if (!(m1.h > m1.o && m1.c < m1.o && (m1.h - m1.c) >= 0.5 * r1)) continue;
+    } else {
+      if (!(m1.l < m1.o && m1.c > m1.o && (m1.c - m1.l) >= 0.5 * r1)) continue;
+    }
+
+    const firstFive = fiveByTs.get(t);
+    if (!firstFive || !firstFive.complete) continue;
+
+    const lastFive = series.fives[h.lastFiveIndex];
+    if (!lastFive) continue;
+    const tradeDirection: BacktestDirection = signalDir === 1 ? 'LONG' : 'SHORT';
+    if (!trendPasses(lastFive, h.lastFiveIndex, cfg, tradeDirection, emaFast, emaSlow)) continue;
+    if (!dailyPasses(series, h.lastFiveIndex, cfg, tradeDirection)) continue;
+
+    if (
+      cfg.avoidLongAfterBearishSweep &&
+      signalDir === 1 &&
+      m15CodeAt(series, entryTs) === 'barrido_bajista'
+    ) {
+      continue;
+    }
+    if (cfg.minFavor > 0 || cfg.h1NoContra) {
+      const alignment = alignmentAt(cfg.symbol, entryTs, tradeDirection);
+      if (cfg.minFavor > 0 && alignment.favor < cfg.minFavor) continue;
+      if (cfg.h1NoContra && alignment.h1 === 'contra') continue;
+    }
+
+    if (cfg.volumeProfile !== 'ninguno') {
+      ensureDevProfile(t);
+      const profile =
+        cfg.volumeProfileBasis === 'en_curso'
+          ? devProfileAcc
+            ? volumeProfileStats(devProfileAcc)
+            : null
+          : previousDayProfile(series, day, spec.tickSize);
+      if (!volumeProfilePasses(profile, firstFive.c, tradeDirection, cfg.volumeProfile)) continue;
+    }
+
+    signals++;
+
+    const sessionKey = `${day}|${session}`;
+    const nSession = sessionCount.get(sessionKey) ?? 0;
+    const nDay = dayCount.get(day) ?? 0;
+    const pnlSession = sessionPnl.get(sessionKey) ?? 0;
+    const pnlDay = dayPnl.get(day) ?? 0;
+    const m15Key = Math.floor(entryTs / M15_MS);
+    const hourKey = Math.floor(entryTs / HOUR_MS);
+    const nHour = hourCount.get(hourKey) ?? 0;
+    const lHour = hourLosses.get(hourKey) ?? 0;
+    const nConsec = consecLossDay.get(day) ?? 0;
+
+    if (
+      (cfg.onePerM15 && lastEntryM15 === m15Key) ||
+      (cfg.maxSession > 0 && nSession >= cfg.maxSession) ||
+      (cfg.maxDay > 0 && nDay >= cfg.maxDay) ||
+      (cfg.lossSession > 0 && pnlSession <= -cfg.lossSession) ||
+      (cfg.lossDay > 0 && pnlDay <= -cfg.lossDay) ||
+      (cfg.maxOpsH1 > 0 && nHour >= cfg.maxOpsH1) ||
+      (cfg.maxLossH1 > 0 && lHour >= cfg.maxLossH1) ||
+      (cfg.maxConsecLoss > 0 && nConsec >= cfg.maxConsecLoss)
+    ) {
+      skipped.limits++;
+      continue;
+    }
+
+    // Una operacion a la vez. La salida es a lo mas a los cinco minutos, por lo
+    // que una hora distinta nunca se superpone; esto solo protege datos raros.
+    if (entryTs < busyUntil) {
+      skipped.busy++;
+      continue;
+    }
+
+    const dir = signalDir === 1 ? 1 : -1;
+    const slip = cfg.slippage * spec.tickSize;
+    const fillEntry = m1.c + dir * slip;
+
+    const tailStop = signalDir === 1 ? m1.l : m1.h;
+    const tailTicks = Math.max(1, Math.round(Math.abs(m1.c - tailStop) / spec.tickSize));
+    let stop: number;
+    if (cfg.stopMode === 'cola_m1') {
+      stop = tailStop;
+    } else if (cfg.stopMode === 'cola_m1_tope') {
+      stop = fillEntry - dir * Math.min(tailTicks, cfg.stopTicks) * spec.tickSize;
+    } else {
+      stop = fillEntry - dir * cfg.stopTicks * spec.tickSize;
+    }
+
+    let exitPrice = firstFive.c - dir * slip;
+    let exitTs = t + FIVE_MS;
+    let exitReason: BacktestExitReason = 'cierre_m5';
+
+    // Stop solo se prueba con las M1 nativas siguientes a la de senal. Si el
+    // minimo/maximo toca el nivel, se sale a ese nivel (sin hueco de apertura).
+    for (const m of mins.slice(1)) {
+      if (dir === 1) {
+        if (m.l <= stop) {
+          exitPrice = stop - dir * slip;
+          exitTs = m.ts + MIN_MS;
+          exitReason = 'stop';
+          break;
+        }
+      } else {
+        if (m.h >= stop) {
+          exitPrice = stop - dir * slip;
+          exitTs = m.ts + MIN_MS;
+          exitReason = 'stop';
+          break;
+        }
+      }
+    }
+
+    let grossPnl = round2(dir * (exitPrice - fillEntry) * spec.pointValue);
+    let netPnl = round2(grossPnl - cfg.commission);
+    let clipped = false;
+
+    if (cfg.lossDay > 0 && netPnl < 0) {
+      const remaining = round2(Math.max(0, cfg.lossDay + pnlDay));
+      if (netPnl < -remaining) {
+        netPnl = round2(-remaining);
+        grossPnl = round2(netPnl + cfg.commission);
+        clipped = true;
+      }
+    }
+
+    const trade: BacktestTrade = {
+      id: trades.length + 1,
+      signalTs: t,
+      entryTs,
+      exitTs,
+      direction: tradeDirection,
+      entryPrice: round2(fillEntry),
+      exitPrice: round2(exitPrice),
+      stopPrice: round2(stop),
+      targetPrice: round2(fillEntry + dir * cfg.targetTicks * spec.tickSize),
+      exitReason,
+      ambiguous: false,
+      clipped,
+      grossPnl,
+      commission: round2(cfg.commission),
+      netPnl,
+      ticks: round1(clipped ? grossPnl / (spec.tickSize * spec.pointValue) : dir * (exitPrice - fillEntry) / spec.tickSize),
+      netTicks: round1(netPnl / (spec.tickSize * spec.pointValue)),
+      barsHeld: 1,
+      marketDate: day,
+      session,
+    };
+
+    trades.push(trade);
+    busyUntil = exitTs;
+    lastEntryM15 = m15Key;
+    sessionCount.set(sessionKey, nSession + 1);
+    dayCount.set(day, nDay + 1);
+    hourCount.set(hourKey, nHour + 1);
+    if (netPnl < 0) hourLosses.set(hourKey, lHour + 1);
+    consecLossDay.set(day, netPnl < 0 ? nConsec + 1 : 0);
+    sessionPnl.set(sessionKey, round2(pnlSession + netPnl));
+    dayPnl.set(day, round2(pnlDay + netPnl));
+  }
+
+  return buildReport(cfg, spec, series, trades, signals, skipped);
+}
+
 /**
  * Ejecuta el backtest. `query` puede traer strings tal cual llegan de la URL;
  * aqui se validan y se convierten a numeros con topes razonables.
@@ -1361,16 +1844,25 @@ export function runBacktest(symbol: string, query: Record<string, unknown> = {})
   const closes = cfg.emaFilter === 'ninguno' ? null : series.fives.map((b) => b.c);
   const emaFast = closes ? emaSeries(closes, cfg.emaFast) : null;
   const emaSlow = closes ? emaSeries(closes, cfg.emaSlow) : null;
+
+  if (cfg.pattern === 'trampa2') {
+    return runTrap2(cfg, spec, series, emaFast, emaSlow);
+  }
+
   const trades: BacktestTrade[] = [];
 
   const sessionCount = new Map<string, number>();
   const dayCount = new Map<string, number>();
   const sessionPnl = new Map<string, number>();
   const dayPnl = new Map<string, number>();
+  const hourCount = new Map<number, number>();
+  const hourLosses = new Map<number, number>();
+  const consecLossDay = new Map<string, number>();
   const skipped = { busy: 0, limits: 0, noData: 0 };
 
   let signals = 0;
   let busyUntil = -Infinity;
+  let lastEntryM15: number | null = null;
 
   // Perfil de volumen en curso de la jornada. Se actualiza con cada M5
   // completa, antes de evaluar filtros, para que al llegar a la senal contenga
@@ -1422,6 +1914,22 @@ export function runBacktest(symbol: string, query: Record<string, unknown> = {})
     if (!h1Passes(series, i, cfg, tradeDirection)) continue;
     if (!dailyPasses(series, i, cfg, tradeDirection)) continue;
 
+    // Filtros que replica la variante D/F sobre operaciones reales: alineacion
+    // multi-marco con velas cerradas, H1 de la pila no en contra y, en D, no
+    // comprar despues de un barrido bajista de maximos en M15.
+    if (
+      cfg.avoidLongAfterBearishSweep &&
+      tradeDirection === 'LONG' &&
+      m15CodeAt(series, entryTs) === 'barrido_bajista'
+    ) {
+      continue;
+    }
+    if (cfg.minFavor > 0 || cfg.h1NoContra) {
+      const alignment = alignmentAt(cfg.symbol, entryTs, tradeDirection);
+      if (cfg.minFavor > 0 && alignment.favor < cfg.minFavor) continue;
+      if (cfg.h1NoContra && alignment.h1 === 'contra') continue;
+    }
+
     if (cfg.volumeProfile !== 'ninguno') {
       const profile =
         cfg.volumeProfileBasis === 'en_curso'
@@ -1457,12 +1965,21 @@ export function runBacktest(symbol: string, query: Record<string, unknown> = {})
     const nDay = dayCount.get(day) ?? 0;
     const pnlSession = sessionPnl.get(sessionKey) ?? 0;
     const pnlDay = dayPnl.get(day) ?? 0;
+    const m15Key = Math.floor(entryTs / M15_MS);
+    const hourKey = Math.floor(entryTs / HOUR_MS);
+    const nHour = hourCount.get(hourKey) ?? 0;
+    const lHour = hourLosses.get(hourKey) ?? 0;
+    const nConsec = consecLossDay.get(day) ?? 0;
 
     if (
+      (cfg.onePerM15 && lastEntryM15 === m15Key) ||
       (cfg.maxSession > 0 && nSession >= cfg.maxSession) ||
       (cfg.maxDay > 0 && nDay >= cfg.maxDay) ||
       (cfg.lossSession > 0 && pnlSession <= -cfg.lossSession) ||
-      (cfg.lossDay > 0 && pnlDay <= -cfg.lossDay)
+      (cfg.lossDay > 0 && pnlDay <= -cfg.lossDay) ||
+      (cfg.maxOpsH1 > 0 && nHour >= cfg.maxOpsH1) ||
+      (cfg.maxLossH1 > 0 && lHour >= cfg.maxLossH1) ||
+      (cfg.maxConsecLoss > 0 && nConsec >= cfg.maxConsecLoss)
     ) {
       skipped.limits++;
       continue;
@@ -1483,8 +2000,23 @@ export function runBacktest(symbol: string, query: Record<string, unknown> = {})
     const dir = tradeDirection === 'LONG' ? 1 : -1;
     const slip = cfg.slippage * spec.tickSize;
     const fillEntry = entryPrice + dir * slip;
-    const grossPnl = round2(dir * (sim.exitPrice - fillEntry) * spec.pointValue);
-    const netPnl = round2(grossPnl - cfg.commission);
+    let grossPnl = round2(dir * (sim.exitPrice - fillEntry) * spec.pointValue);
+    let netPnl = round2(grossPnl - cfg.commission);
+    let clipped = false;
+
+    // Tope diario duro: si la operacion cruza -lossDay, se cierra exactamente
+    // en -lossDay (en neto) y la jornada queda bloqueada para nuevas entradas.
+    if (cfg.lossDay > 0 && netPnl < 0) {
+      const remaining = round2(Math.max(0, cfg.lossDay + pnlDay));
+      if (netPnl < -remaining) {
+        netPnl = round2(-remaining);
+        grossPnl = round2(netPnl + cfg.commission);
+        clipped = true;
+      }
+    }
+    const exitPrice = clipped
+      ? round2(fillEntry + dir * (grossPnl / spec.pointValue))
+      : round2(sim.exitPrice);
     const trade: BacktestTrade = {
       id: trades.length + 1,
       signalTs: bar.ts,
@@ -1492,15 +2024,16 @@ export function runBacktest(symbol: string, query: Record<string, unknown> = {})
       exitTs: sim.exitTs,
       direction: tradeDirection,
       entryPrice: round2(fillEntry),
-      exitPrice: round2(sim.exitPrice),
+      exitPrice,
       stopPrice: round2(fillEntry - dir * cfg.stopTicks * spec.tickSize),
       targetPrice: round2(fillEntry + dir * cfg.targetTicks * spec.tickSize),
       exitReason: sim.exitReason,
       ambiguous: sim.ambiguous,
+      clipped,
       grossPnl,
       commission: round2(cfg.commission),
       netPnl,
-      ticks: round1(dir * (sim.exitPrice - fillEntry) / spec.tickSize),
+      ticks: round1(clipped ? grossPnl / tickValue : dir * (sim.exitPrice - fillEntry) / spec.tickSize),
       netTicks: round1(netPnl / tickValue),
       barsHeld: sim.barsHeld,
       marketDate: day,
@@ -1509,12 +2042,27 @@ export function runBacktest(symbol: string, query: Record<string, unknown> = {})
 
     trades.push(trade);
     busyUntil = sim.exitTs;
+    lastEntryM15 = m15Key;
     sessionCount.set(sessionKey, nSession + 1);
     dayCount.set(day, nDay + 1);
+    hourCount.set(hourKey, nHour + 1);
+    if (netPnl < 0) hourLosses.set(hourKey, lHour + 1);
+    consecLossDay.set(day, netPnl < 0 ? nConsec + 1 : 0);
     sessionPnl.set(sessionKey, round2(pnlSession + netPnl));
     dayPnl.set(day, round2(pnlDay + netPnl));
   }
 
+  return buildReport(cfg, spec, series, trades, signals, skipped);
+}
+
+function buildReport(
+  cfg: BacktestConfig,
+  spec: Instrument,
+  series: Series,
+  trades: BacktestTrade[],
+  signals: number,
+  skipped: { busy: number; limits: number; noData: number },
+): BacktestReport {
   const summary = summarize(trades, signals);
 
   let cumulative = 0;
@@ -1537,7 +2085,7 @@ export function runBacktest(symbol: string, query: Record<string, unknown> = {})
       from: first?.ts ?? 0,
       to: last?.ts ?? 0,
       tickSize: spec.tickSize,
-      tickValue,
+      tickValue: spec.tickSize * spec.pointValue,
       pointValue: spec.pointValue,
     },
     symbols: barsBySymbol(),

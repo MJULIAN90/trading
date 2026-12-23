@@ -53,6 +53,8 @@ const PATTERNS: PatternOption[] = [
   { id: 'interior', label: 'Vela interior', help: 'Toda ella dentro del rango de la vela anterior: el mercado se comprimió.' },
   { id: 'barrido_alcista', label: 'Barrido de mínimos', help: 'Perforó el mínimo anterior y cerró por encima de él.' },
   { id: 'barrido_bajista', label: 'Barrido de máximos', help: 'Perforó el máximo anterior y cerró por debajo de él.' },
+  { id: 'barrido_a_favor', label: 'Barrido a favor de la dirección', help: 'Barrido de mínimos si la entrada es larga; barrido de máximos si es corta. Con marco M15 usa la vela de 15 m ya cerrada.' },
+  { id: 'trampa2', label: 'Trampa 2: H1 fuerte + 1.ª M1 en contra', help: 'H1 fuerte cerrada, primera M1 en contra que devuelve al menos el 50% de su rango; entra al cierre de esa M1 y sale al cierre de la primera M5. Solo con marco M5 y dirección H1.' },
   { id: 'cierre_alto', label: 'Cierre en la parte alta del rango', help: 'El cierre queda en el 20% superior de la vela.' },
   { id: 'cierre_bajo', label: 'Cierre en la parte baja del rango', help: 'El cierre queda en el 20% inferior de la vela.' },
   { id: 'tres_alcistas', label: '3 velas alcistas consecutivas', help: 'Las últimas tres velas de 5 m cierran por encima de su apertura.' },
@@ -103,6 +105,11 @@ interface Form {
   toTime: string;
   direction: BacktestDirectionChoice;
   pattern: string;
+  patternTimeframe: 'm5' | 'm15';
+  minFavor: string;
+  h1NoContra: string;
+  avoidLongAfterBearishSweep: string;
+  onePerM15: string;
   dailyFilter: BacktestDailyFilter;
   dailyBasis: BacktestDailyBasis;
   emaFilter: BacktestEmaFilter;
@@ -118,11 +125,15 @@ interface Form {
   manageTrail: string;
   target: string;
   stop: string;
+  stopMode: 'fijo' | 'cola_m1' | 'cola_m1_tope';
   hold: string;
   maxSession: string;
   maxDay: string;
   lossSession: string;
   lossDay: string;
+  maxOpsH1: string;
+  maxLossH1: string;
+  maxConsecLoss: string;
   commission: string;
   slippage: string;
 }
@@ -136,6 +147,11 @@ const INICIAL: Form = {
   toTime: '21:00',
   direction: 'H1',
   pattern: 'tres_bajistas',
+  patternTimeframe: 'm5',
+  minFavor: '0',
+  h1NoContra: '0',
+  avoidLongAfterBearishSweep: '0',
+  onePerM15: '0',
   dailyFilter: 'ninguno',
   dailyBasis: 'cerrada',
   emaFilter: 'alineadas',
@@ -151,11 +167,15 @@ const INICIAL: Form = {
   manageTrail: '10',
   target: '40',
   stop: '60',
+  stopMode: 'fijo',
   hold: '120',
   maxSession: '10',
   maxDay: '14',
   lossSession: '75',
-  lossDay: '150',
+  lossDay: '200',
+  maxOpsH1: '0',
+  maxLossH1: '0',
+  maxConsecLoss: '0',
   commission: '',
   slippage: '0',
 };
@@ -166,6 +186,11 @@ const CANDIDATO: Partial<Form> = {
   toTime: '21:00',
   direction: 'H1',
   pattern: 'tres_bajistas',
+  patternTimeframe: 'm5',
+  minFavor: '0',
+  h1NoContra: '0',
+  avoidLongAfterBearishSweep: '0',
+  onePerM15: '0',
   dailyFilter: 'ninguno',
   dailyBasis: 'cerrada',
   emaFilter: 'alineadas',
@@ -181,11 +206,15 @@ const CANDIDATO: Partial<Form> = {
   manageTrail: '10',
   target: '40',
   stop: '60',
+  stopMode: 'fijo',
   hold: '120',
   maxSession: '10',
   maxDay: '14',
   lossSession: '75',
-  lossDay: '150',
+  lossDay: '200',
+  maxOpsH1: '0',
+  maxLossH1: '0',
+  maxConsecLoss: '0',
   slippage: '0',
 };
 
@@ -195,6 +224,11 @@ const LINEA_BASE: Partial<Form> = {
   toTime: '',
   direction: 'H1',
   pattern: 'ninguno',
+  patternTimeframe: 'm5',
+  minFavor: '0',
+  h1NoContra: '0',
+  avoidLongAfterBearishSweep: '0',
+  onePerM15: '0',
   dailyFilter: 'ninguno',
   dailyBasis: 'cerrada',
   emaFilter: 'ninguno',
@@ -210,11 +244,101 @@ const LINEA_BASE: Partial<Form> = {
   manageTrail: '10',
   target: '40',
   stop: '60',
+  stopMode: 'fijo',
   hold: '120',
   maxSession: '0',
   maxDay: '0',
   lossSession: '0',
-  lossDay: '0',
+  lossDay: '200',
+  maxOpsH1: '0',
+  maxLossH1: '0',
+  maxConsecLoss: '0',
+  slippage: '0',
+};
+
+const ESTRATEGIA_D: Partial<Form> = {
+  from: '',
+  to: '',
+  session: 'TODAS',
+  fromTime: '',
+  toTime: '',
+  direction: 'H1',
+  pattern: 'tres_bajistas',
+  patternTimeframe: 'm5',
+  minFavor: '1',
+  h1NoContra: '1',
+  avoidLongAfterBearishSweep: '1',
+  onePerM15: '1',
+  dailyFilter: 'ninguno',
+  dailyBasis: 'cerrada',
+  emaFilter: 'ninguno',
+  emaFast: '20',
+  emaSlow: '50',
+  volumeProfile: 'ninguno',
+  volumeProfileBasis: 'anterior',
+  h1Filter: 'ninguno',
+  h1Basis: 'en_curso',
+  exitMode: 'siguiente_vela',
+  manageMode: 'intermedio',
+  manageStart: '10',
+  manageTrail: '10',
+  target: '40',
+  stop: '60',
+  stopMode: 'fijo',
+  hold: '120',
+  maxSession: '0',
+  maxDay: '2',
+  lossSession: '0',
+  lossDay: '60',
+  maxOpsH1: '8',
+  maxLossH1: '5',
+  maxConsecLoss: '2',
+  commission: '',
+  slippage: '0',
+};
+
+const ESTRATEGIA_F: Partial<Form> = {
+  ...ESTRATEGIA_D,
+  pattern: 'barrido_a_favor',
+  avoidLongAfterBearishSweep: '0',
+  maxDay: '3',
+};
+
+const TRAMPA2_NETO: Partial<Form> = {
+  session: 'TODAS',
+  fromTime: '',
+  toTime: '',
+  direction: 'H1',
+  pattern: 'trampa2',
+  patternTimeframe: 'm5',
+  minFavor: '0',
+  h1NoContra: '0',
+  avoidLongAfterBearishSweep: '0',
+  onePerM15: '0',
+  dailyFilter: 'ninguno',
+  dailyBasis: 'cerrada',
+  emaFilter: 'ninguno',
+  emaFast: '20',
+  emaSlow: '50',
+  volumeProfile: 'ninguno',
+  volumeProfileBasis: 'anterior',
+  h1Filter: 'ninguno',
+  h1Basis: 'en_curso',
+  exitMode: 'siguiente_vela',
+  manageMode: 'intermedio',
+  manageStart: '10',
+  manageTrail: '10',
+  target: '40',
+  stop: '15',
+  stopMode: 'fijo',
+  hold: '120',
+  maxSession: '0',
+  maxDay: '0',
+  lossSession: '0',
+  lossDay: '60',
+  maxOpsH1: '0',
+  maxLossH1: '0',
+  maxConsecLoss: '0',
   slippage: '0',
 };
 
@@ -252,6 +376,7 @@ function descargarCsv(data: BacktestReport) {
     'objetivo',
     'motivo',
     'ambigua',
+    'tope_diario',
     'ticks_brutos',
     'ticks_netos',
     'bruto_usd',
@@ -278,6 +403,7 @@ function descargarCsv(data: BacktestReport) {
     t.targetPrice,
     t.exitReason,
     t.ambiguous ? 'si' : 'no',
+    t.clipped ? 'si' : 'no',
     t.ticks,
     t.netTicks,
     t.grossPnl,
@@ -379,6 +505,7 @@ function RankingEstrategias({
                   <th>PF</th>
                   <th>Profit neto</th>
                   <th>DD máx.</th>
+                  <th>Peor día</th>
                   <th>Tiempo medio</th>
                   <th>Días</th>
                   <th>Neto/día</th>
@@ -394,12 +521,18 @@ function RankingEstrategias({
                         <span className="bt-rank-family">{r.family}</span>
                       </div>
                       <div className="bt-rank-regla">{r.rule}</div>
+                      {r.bestConfig && (
+                        <div className="bt-rank-regla bt-rank-idonea">
+                          <b>Configuración idónea:</b> {r.bestConfig}
+                        </div>
+                      )}
                     </td>
                     <td>{r.trades}</td>
                     <td>{pct1(r.winRate)}</td>
                     <td>{r.profitFactor === null ? '—' : num(r.profitFactor, 2)}</td>
                     <td className={`bt-rank-fuerte ${signClass(r.netPnl)}`}>{signedUsd(r.netPnl)}</td>
                     <td className={r.maxDrawdown > 0 ? signClass(-r.maxDrawdown) : ''}>{usd(-r.maxDrawdown)}</td>
+                    <td className={signClass(r.worstDay)}>{usd(r.worstDay)}</td>
                     <td>{r.avgDurationMin === null ? '—' : `${num(r.avgDurationMin, 1)} min`}</td>
                     <td>{r.days}</td>
                     <td className={signClass(r.netPerDay ?? 0)}>
@@ -412,7 +545,9 @@ function RankingEstrategias({
           </div>
           <div className="note">
             <b>Cómo se lee.</b> {report.contracts} contrato, comisión {usd(report.commission)} por operación y sin
-            deslizamiento; del {dateTime(report.data.from)} al {dateTime(report.data.to)}. «Tiempo medio» es la duración
+            deslizamiento; del {dateTime(report.data.from)} al {dateTime(report.data.to)}. Todas las variantes llevan
+            tope duro diario de -$60 en todas las variantes (en la muestra, las 31 que superaban ese límite mejoraron
+            neto, PF y drawdown al cortarlo en -60). «Peor día» es la peor jornada neta de la variante. «Tiempo medio» es la duración
             de cada operación; «Neto/día» reparte el resultado entre las jornadas con operaciones. Es una comparación
             in-sample y exploratoria: no es validación fuera de muestra ni garantía. La ventana NY AM 09:30–11:00 se
             amplió después de ver 09:45–10:30, así que su primer puesto es el más expuesto a sobreajuste. Las pruebas de
@@ -427,7 +562,7 @@ function RankingEstrategias({
   );
 }
 
-function Resumen({
+export function Resumen({
   data,
   modo,
   selectedId,
@@ -502,6 +637,16 @@ function Resumen({
           {data.config.direction !== 'DIARIA' && data.config.dailyFilter !== 'ninguno' && (
             <> · filtro diario a favor ({data.config.dailyBasis === 'cerrada' ? 'última cerrada' : 'en curso'})</>
           )}
+          {data.config.patternTimeframe === 'm15' && (
+            <> · patrón en vela M15 cerrada</>
+          )}
+          {data.config.minFavor > 0 && (
+            <> · alineación ≥{data.config.minFavor} marco(s) a favor</>
+          )}
+          {data.config.h1NoContra && <> · H1 de la pila no en contra</>}
+          {data.config.avoidLongAfterBearishSweep && <> · evita largos tras barrido bajista M15</>}
+          {data.config.onePerM15 && <> · máx. 1 entrada por M15</>}
+          {data.config.lossDay > 0 && <> · tope duro diario {usd(data.config.lossDay)}</>}
           {data.config.volumeProfile !== 'ninguno' && (
             <>
               {' '}· perfil volumen aprox.{' '}
@@ -557,6 +702,12 @@ function Resumen({
               <>
                 {' '}
                 {s.unresolved} operación(es) se cerraron al acabarse los datos, fuera de la regla de salida.
+              </>
+            )}
+            {s.clipped > 0 && (
+              <>
+                {' '}
+                {s.clipped} operación(es) se cortaron exactamente en el tope duro diario.
               </>
             )}
             {descartadas > 0 && (
@@ -672,6 +823,11 @@ function Resumen({
                     <td>{num(t.exitPrice, 2)}</td>
                     <td className="izq">
                       {EXIT_LABEL[t.exitReason] ?? t.exitReason}
+                      {t.clipped && (
+                        <span style={{ color: 'var(--warn)', marginLeft: 5 }} title="Cortada exactamente en el tope duro diario">
+                          tope día
+                        </span>
+                      )}
                       {t.ambiguous && (
                         <span style={{ color: 'var(--warn)', marginLeft: 5 }} title="Objetivo y stop tocados en la misma vela nativa; se contó como stop">
                           ambigua
@@ -782,7 +938,7 @@ export function BacktestPanel() {
   }, []);
 
   // El ranking se pide DESPUES del primer backtest para no bloquear la carga
-  // inicial con 31 variantes. Si cambia el simbolo, se recalcula para el nuevo.
+  // inicial con 33 variantes. Si cambia el simbolo, se recalcula para el nuevo.
   useEffect(() => {
     const sym = data?.config.symbol;
     if (!sym || rankingSymbol.current === sym) return;
@@ -887,11 +1043,23 @@ export function BacktestPanel() {
                 <option value="LONG">Largo (Long)</option>
               </select>
             </Campo>
-            <Campo label="Patrón de la vela cerrada" title="Se evalúa con la vela de 5 m que acaba de cerrar, nunca con la que se está formando.">
+            <Campo label="Patrón de la vela cerrada" title="Se evalúa con la última vela del marco elegido que acaba de cerrar, nunca con la que se está formando.">
               <select value={form.pattern} onChange={(e) => set('pattern', e.target.value)}>
                 {PATTERNS.map((p) => (
                   <option key={p.id} value={p.id}>{p.label}</option>
                 ))}
+              </select>
+            </Campo>
+            <Campo
+              label="Marco del patrón"
+              title="M5 usa la vela de 5 minutos. M15 usa la vela de 15 minutos ya cerrada, como el diario. En M15 están soportados los barridos y «sin filtro»."
+            >
+              <select
+                value={form.patternTimeframe}
+                onChange={(e) => set('patternTimeframe', e.target.value as 'm5' | 'm15')}
+              >
+                <option value="m5">M5 (5 minutos)</option>
+                <option value="m15">M15 (15 minutos)</option>
               </select>
             </Campo>
             <Campo
@@ -985,6 +1153,50 @@ export function BacktestPanel() {
                 </select>
               </Campo>
             )}
+            <Campo
+              label="Mín. marcos a favor"
+              title="Alineación multi-marco M1/M15/H1/H4 con EMA 8/21/55/200 y velas cerradas. 0 = sin filtro; 1 a 4 exige al menos esos marcos a favor."
+            >
+              <input
+                type="number"
+                min="0"
+                max="4"
+                step="1"
+                style={{ width: 90 }}
+                value={form.minFavor}
+                onChange={(e) => set('minFavor', e.target.value)}
+              />
+            </Campo>
+            <Campo
+              label="H1 de la pila no en contra"
+              title="Con la pila de EMAs del marco H1 explícitamente en contra, descarta la entrada. No exige que H1 esté a favor."
+            >
+              <select value={form.h1NoContra} onChange={(e) => set('h1NoContra', e.target.value)}>
+                <option value="0">No exigir</option>
+                <option value="1">Descartar si H1 está en contra</option>
+              </select>
+            </Campo>
+            <Campo
+              label="No comprar tras barrido bajista M15"
+              title="Si la última vela M15 cerrada fue barrido de máximos (barrido_bajista), descarta los largos. Los cortos siguen permitidos."
+            >
+              <select
+                value={form.avoidLongAfterBearishSweep}
+                onChange={(e) => set('avoidLongAfterBearishSweep', e.target.value)}
+              >
+                <option value="0">Permitir largos</option>
+                <option value="1">Evitar largos tras barrido bajista M15</option>
+              </select>
+            </Campo>
+            <Campo
+              label="Un intento por M15"
+              title="Como máximo una entrada por vela de 15 minutos; las señales siguientes dentro del mismo M15 se descartan."
+            >
+              <select value={form.onePerM15} onChange={(e) => set('onePerM15', e.target.value)}>
+                <option value="0">Permitir varias</option>
+                <option value="1">Máximo una por M15</option>
+              </select>
+            </Campo>
             <Campo
               label="Perfil de volumen"
               title="Filtro aproximado sobre el perfil de volumen: POC = precio del lado correcto del nivel con más volumen; Valor = cierre fuera del área de valor del 70%."
@@ -1109,9 +1321,18 @@ export function BacktestPanel() {
             <Campo label="Objetivo (ticks)" title="Distancia al objetivo en ticks por contrato. En MNQ, 1 tick = 0,25 puntos = 0,50 $. No se usa con cierre a la próxima M5.">
               <input type="number" min="1" max="1000" step="1" style={{ width: 90 }} disabled={form.exitMode === 'siguiente_vela'} value={form.target} onChange={(e) => set('target', e.target.value)} />
             </Campo>
-            <Campo label="Stop (ticks)" title="Distancia al stop inicial en ticks por contrato. No se usa con cierre a la próxima M5.">
-              <input type="number" min="1" max="1000" step="1" style={{ width: 90 }} disabled={form.exitMode === 'siguiente_vela'} value={form.stop} onChange={(e) => set('stop', e.target.value)} />
+            <Campo label="Stop (ticks)" title="Distancia al stop inicial en ticks por contrato. No se usa con cierre a la próxima M5, excepto en la trampa 2, donde sí define el stop fijo o el tope de la cola de la primera M1.">
+              <input type="number" min="1" max="1000" step="1" style={{ width: 90 }} disabled={form.exitMode === 'siguiente_vela' && form.pattern !== 'trampa2'} value={form.stop} onChange={(e) => set('stop', e.target.value)} />
             </Campo>
+            {form.pattern === 'trampa2' && (
+              <Campo label="Modo de stop de la trampa 2" title="Fijo: stop a N ticks de la entrada. Cola M1: stop en el mínimo (largo) o máximo (corto) de la primera M1. Cola con tope: cola de la primera M1 limitada a N ticks.">
+                <select value={form.stopMode} onChange={(e) => set('stopMode', e.target.value as 'fijo' | 'cola_m1' | 'cola_m1_tope')}>
+                  <option value="fijo">Fijo (ticks)</option>
+                  <option value="cola_m1">Cola de la primera M1</option>
+                  <option value="cola_m1_tope">Cola de la primera M1 con tope</option>
+                </select>
+              </Campo>
+            )}
             <Campo label="Máximo en mercado (min)" title="Si no toca objetivo ni stop gestionado, se cierra al precio de la última vela anterior a este plazo. No se usa con cierre a la próxima M5.">
               <input type="number" min="1" max="1440" step="1" style={{ width: 90 }} disabled={form.exitMode === 'siguiente_vela'} value={form.hold} onChange={(e) => set('hold', e.target.value)} />
             </Campo>
@@ -1163,11 +1384,22 @@ export function BacktestPanel() {
             <Campo label="Pérdida máx. sesión ($)" title="En neto y en positivo. Al cierre de una operación que deja la sesión en -X o peor, no se abren más en esa sesión. 0 = sin tope.">
               <input type="number" min="0" max="100000" step="5" style={{ width: 100 }} value={form.lossSession} onChange={(e) => set('lossSession', e.target.value)} />
             </Campo>
-            <Campo label="Pérdida máx. día ($)" title="En neto y en positivo. Al cierre de una operación que deja la jornada en -X o peor, no se abren más ese día. 0 = sin tope.">
+            <Campo label="Pérdida máx. día ($)" title="Tope duro diario en neto y en positivo. La operación que cruza -X se cierra exactamente en -X, sin deslizamiento, y no se abre ninguna otra esa jornada. 0 = sin tope.">
               <input type="number" min="0" max="100000" step="5" style={{ width: 100 }} value={form.lossDay} onChange={(e) => set('lossDay', e.target.value)} />
             </Campo>
+            <Campo label="Máx. operaciones por hora" title="Máximo de entradas por hora de reloj. 0 = sin tope.">
+              <input type="number" min="0" max="500" step="1" style={{ width: 90 }} value={form.maxOpsH1} onChange={(e) => set('maxOpsH1', e.target.value)} />
+            </Campo>
+            <Campo label="Máx. pérdidas por hora" title="Máximo de operaciones perdedoras por hora de reloj. 0 = sin tope.">
+              <input type="number" min="0" max="500" step="1" style={{ width: 90 }} value={form.maxLossH1} onChange={(e) => set('maxLossH1', e.target.value)} />
+            </Campo>
+            <Campo label="Parar tras pérdidas seguidas" title="Detiene la jornada tras N pérdidas netas consecutivas; una ganadora o un breakeven reinicia la racha. 0 = sin tope.">
+              <input type="number" min="0" max="500" step="1" style={{ width: 90 }} value={form.maxConsecLoss} onChange={(e) => set('maxConsecLoss', e.target.value)} />
+            </Campo>
           </div>
-          <div className="note bt-ayuda">En los cuatro límites, 0 significa sin tope.</div>
+          <div className="note bt-ayuda">
+            En los límites, 0 significa sin tope. La pérdida máxima diaria es un tope duro: la operación que cruza -X se cierra exactamente en -X y la jornada se detiene.
+          </div>
         </div>
 
         <div className="bt-acciones">
@@ -1180,11 +1412,28 @@ export function BacktestPanel() {
           <button type="button" onClick={() => aplicar(LINEA_BASE)} disabled={cargando}>
             Línea base (sin filtro)
           </button>
+          <button type="button" onClick={() => aplicar(ESTRATEGIA_D)} disabled={cargando}>
+            Estrategia D (tope -$60)
+          </button>
+          <button type="button" onClick={() => aplicar(ESTRATEGIA_F)} disabled={cargando}>
+            Estrategia F (tope -$60)
+          </button>
+          <button type="button" onClick={() => aplicar(TRAMPA2_NETO)} disabled={cargando}>
+            Trampa 2 (mejor neto: SL 15)
+          </button>
           <span className="note">
             Candidato Asia = patrón de 3 velas bajistas en M5 + Asia 20:00–21:00, dirección automática según la vela H1
             en curso, EMAs M5 20/50 alineadas en esa dirección, salida al cierre de la próxima M5 y los topes de la
-            regla. Línea base = todas las velas, sin filtros EMA/H1 ni topes, con la misma dirección H1 y salida M5.
+            regla. Línea base = todas las velas, sin filtros de entrada, con la misma dirección H1, salida M5 y tope duro
+            diario de -$60. D = 3 bajistas M5 como disparador, filtros de alineación y máximo 2/día; F = barrido/reclaim
+            en M15 y máximo 3/día.
           </span>
+          <div className="bt-idoneas">
+            <h4>Configuración idónea por estrategia</h4>
+            <div className="bt-idonea"><b>Trampa 2 (mejor neto):</b> H1 fuerte (cuerpo ≥ 50% del rango y cierre en el 25% extremo) + primera M1 en dirección de la H1 que cierra inversa devolviendo ≥ 50% de su rango. Entrada al cierre de esa M1; stop fijo 15 ticks; salida al cierre de la primera M5; sin filtros EMA/H1/diarios ni topes de cuenta; tope duro diario -$60; 1 contrato.</div>
+            <div className="bt-idonea"><b>Estrategia D:</b> disparador tres_bajistas M5, dirección H1, alineación multi-marco con al menos 1 marco a favor y H1 no en contra, no comprar tras barrido bajista M15, máx. 2/día, parar tras 2 pérdidas seguidas, 8 ops/h y 5 pérdidas/h, salida cierre M5, tope -$60/día.</div>
+            <div className="bt-idonea"><b>Estrategia F:</b> barrido/reclaim M15 a favor, dirección H1, alineación con al menos 1 marco a favor y H1 no en contra, máx. 3/día, parar tras 2 pérdidas seguidas, 8 ops/h y 5 pérdidas/h, salida cierre M5, tope -$60/día.</div>
+          </div>
         </div>
       </form>
 

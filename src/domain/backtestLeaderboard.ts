@@ -23,11 +23,17 @@ export interface BacktestRankingRow {
   name: string;
   family: BacktestStrategyFamily;
   rule: string;
+  /** Configuracion idonea: parametros exactos, sin metricas cocidas. */
+  bestConfig?: string;
+  /** Configuracion fusionada usada (M5_BASE + variante) para re-ejecutarla en el panel. */
+  config: Record<string, string | number>;
   trades: number;
   winRate: number | null;
   profitFactor: number | null;
   netPnl: number;
   maxDrawdown: number;
+  /** Peor jornada: suma neta minima por dia de mercado. */
+  worstDay: number;
   avgDurationMin: number | null;
   days: number;
   netPerDay: number | null;
@@ -63,6 +69,8 @@ interface StrategyDef {
   name: string;
   family: BacktestStrategyFamily;
   rule: string;
+  /** Configuracion idonea: parametros exactos, sin metricas cocidas. */
+  bestConfig?: string;
   config: Record<string, string | number>;
 }
 
@@ -76,7 +84,7 @@ const M5_BASE: Record<string, string | number> = {
   maxSession: 10,
   maxDay: 14,
   lossSession: 75,
-  lossDay: 150,
+  lossDay: 60,
   direction: 'H1',
   h1Filter: 'ninguno',
   h1Basis: 'en_curso',
@@ -91,11 +99,12 @@ const NY_AM = { session: 'NY_AM', fromTime: '09:45', toTime: '10:30' };
 const LONDON = { session: 'LONDON', fromTime: '02:00', toTime: '05:00' };
 const TODAS = { session: 'TODAS', fromTime: '', toTime: '' };
 
-const REGLA_M5 =
-  'salida al cierre de la M5 siguiente; topes 10/sesión, 14/día, -$75 sesión, -$150 día; 1 contrato';
+function reglaM5(cap = 60): string {
+  return `salida al cierre de la M5 siguiente; topes 10/sesión, 14/día, -$75 sesión, tope duro -$${cap} día; 1 contrato`;
+}
 
-function regla(entrada: string, extra = '', ema = 'EMA20/50 alineadas'): string {
-  return `${entrada}${extra ? `; ${extra}` : ''}; ${ema}; ${REGLA_M5}.`;
+function regla(entrada: string, extra = '', ema = 'EMA20/50 alineadas', cap = 60): string {
+  return `${entrada}${extra ? `; ${extra}` : ''}; ${ema}; ${reglaM5(cap)}.`;
 }
 
 export const BACKTEST_RANKING_STRATEGIES: readonly StrategyDef[] = [
@@ -199,10 +208,10 @@ export const BACKTEST_RANKING_STRATEGIES: readonly StrategyDef[] = [
   },
   {
     id: 'n1',
-    name: 'NY AM 09:45–10:30 · 3 bajistas + EMA + H1',
+    name: 'NY AM 09:45–10:30 · 3 bajistas + alineación + H1',
     family: 'NY AM',
-    rule: regla('NY AM 09:45–10:30; 3 velas M5 bajistas consecutivas; dirección H1 en curso'),
-    config: { ...NY_AM, pattern: 'tres_bajistas' },
+    rule: regla('NY AM 09:45–10:30; 3 velas M5 bajistas consecutivas; dirección H1 en curso', 'alineación multi-marco con al menos 1 marco a favor y H1 no en contra', 'sin filtro EMA', 60),
+    config: { ...NY_AM, pattern: 'tres_bajistas', emaFilter: 'ninguno', minFavor: 1, h1NoContra: 1, lossDay: 60 },
   },
   {
     id: 'n2',
@@ -213,10 +222,10 @@ export const BACKTEST_RANKING_STRATEGIES: readonly StrategyDef[] = [
   },
   {
     id: 'n3',
-    name: 'NY AM 09:45–10:30 · ruptura bajista + EMA + H1',
+    name: 'NY AM 09:45–10:30 · ruptura bajista + EMA precio + alineación',
     family: 'NY AM',
-    rule: regla('NY AM 09:45–10:30; cierre bajo el mínimo de 3 velas M5 anteriores; dirección H1 en curso'),
-    config: { ...NY_AM, pattern: 'ruptura_bajista' },
+    rule: regla('NY AM 09:45–10:30; cierre bajo el mínimo de 3 velas M5 anteriores; dirección H1 en curso', 'alineación multi-marco con al menos 1 marco a favor y H1 no en contra', 'EMA20/50 solo precio', 60),
+    config: { ...NY_AM, pattern: 'ruptura_bajista', emaFilter: 'precio', minFavor: 1, h1NoContra: 1, lossDay: 60 },
   },
   {
     id: 'n4',
@@ -234,10 +243,10 @@ export const BACKTEST_RANKING_STRATEGIES: readonly StrategyDef[] = [
   },
   {
     id: 'n6',
-    name: 'NY AM 09:30–11:00 · 3 bajistas + EMA + H1',
+    name: 'NY AM 09:30–11:00 · 3 bajistas + alineación + H1',
     family: 'NY AM',
-    rule: regla('NY AM 09:30–11:00; 3 velas M5 bajistas consecutivas; dirección H1 en curso', 'ventana NY AM completa; ampliada tras ver 09:45–10:30'),
-    config: { session: 'NY_AM', fromTime: '09:30', toTime: '11:00', pattern: 'tres_bajistas' },
+    rule: regla('NY AM 09:30–11:00; 3 velas M5 bajistas consecutivas; dirección H1 en curso', 'ventana NY AM completa; ampliada tras ver 09:45–10:30; alineación multi-marco con al menos 1 marco a favor y H1 no en contra', 'sin filtro EMA', 60),
+    config: { session: 'NY_AM', fromTime: '09:30', toTime: '11:00', pattern: 'tres_bajistas', emaFilter: 'ninguno', minFavor: 1, h1NoContra: 1, lossDay: 60 },
   },
   {
     id: 'l1',
@@ -271,8 +280,8 @@ export const BACKTEST_RANKING_STRATEGIES: readonly StrategyDef[] = [
     id: 't1',
     name: 'Todas las sesiones · 3 bajistas + EMA + H1',
     family: 'Todas',
-    rule: regla('Sin restricción de sesión u horario; 3 velas M5 bajistas consecutivas; dirección H1 en curso'),
-    config: { ...TODAS, pattern: 'tres_bajistas' },
+    rule: regla('Sin restricción de sesión u horario; 3 velas M5 bajistas consecutivas; dirección H1 en curso', '', 'EMA20/50 alineadas', 60),
+    config: { ...TODAS, pattern: 'tres_bajistas', lossDay: 60 },
   },
   {
     id: 't2',
@@ -304,9 +313,9 @@ export const BACKTEST_RANKING_STRATEGIES: readonly StrategyDef[] = [
   },
   {
     id: 't6',
-    name: 'Asia 20–21 · línea base sin filtros',
+    name: 'Asia 20–21 · línea base sin filtros de entrada',
     family: 'Asia',
-    rule: 'Asia 20:00–21:00; cualquier vela M5; sin filtro EMA; sin topes de conteo ni pérdida; dirección H1 en curso; salida al cierre de la M5 siguiente; 1 contrato.',
+    rule: 'Asia 20:00–21:00; cualquier vela M5; sin filtro EMA; sin topes de conteo; tope duro diario -$60; dirección H1 en curso; salida al cierre de la M5 siguiente; 1 contrato.',
     config: {
       ...ASIA,
       pattern: 'ninguno',
@@ -314,14 +323,13 @@ export const BACKTEST_RANKING_STRATEGIES: readonly StrategyDef[] = [
       maxSession: 0,
       maxDay: 0,
       lossSession: 0,
-      lossDay: 0,
     },
   },
   {
     id: 'b1',
-    name: 'Todas las sesiones · línea base sin filtros',
+    name: 'Todas las sesiones · línea base sin filtros de entrada',
     family: 'Todas',
-    rule: 'Sin restricción de sesión u horario; cualquier vela M5; sin filtro EMA; sin topes de conteo ni pérdida; dirección H1 en curso; salida al cierre de la M5 siguiente; 1 contrato.',
+    rule: 'Sin restricción de sesión u horario; cualquier vela M5; sin filtro EMA; sin topes de conteo; tope duro diario -$60; dirección H1 en curso; salida al cierre de la M5 siguiente; 1 contrato.',
     config: {
       ...TODAS,
       pattern: 'ninguno',
@@ -329,7 +337,85 @@ export const BACKTEST_RANKING_STRATEGIES: readonly StrategyDef[] = [
       maxSession: 0,
       maxDay: 0,
       lossSession: 0,
-      lossDay: 0,
+    },
+  },
+  {
+    id: 'd1',
+    name: 'Todas · D: 3 bajistas M5 + alineación + máx. 2/día + tope -$60',
+    family: 'Todas',
+    rule: 'Sin restricción de sesión; 3 velas M5 bajistas consecutivas como señal base; 1 intento por M15; alineación multi-marco (M1/M15/H1/H4, EMA 8/21/55/200) con al menos 1 marco a favor y H1 no en contra; no comprar tras barrido bajista de máximos en M15; máx. 2 operaciones/día; parar tras 2 pérdidas seguidas; máx. 8 operaciones/h y 5 pérdidas/h; salida al cierre de la M5 siguiente; tope duro diario -$60; 1 contrato.',
+    config: {
+      ...TODAS,
+      pattern: 'tres_bajistas',
+      patternTimeframe: 'm5',
+      direction: 'H1',
+      emaFilter: 'ninguno',
+      minFavor: 1,
+      h1NoContra: 1,
+      avoidLongAfterBearishSweep: 1,
+      onePerM15: 1,
+      maxSession: 0,
+      maxDay: 2,
+      lossSession: 0,
+      lossDay: 60,
+      maxOpsH1: 8,
+      maxLossH1: 5,
+      maxConsecLoss: 2,
+    },
+  },
+  {
+    id: 'f1',
+    name: 'Todas · F: barrido M15 a favor + máx. 3/día + tope -$60',
+    family: 'Todas',
+    rule: 'Sin restricción de sesión; solo barrido/reclaim en M15 a favor (barrido de mínimos en largos, de máximos en cortos); 1 intento por M15; alineación multi-marco con al menos 1 marco a favor y H1 no en contra; máx. 3 operaciones/día; parar tras 2 pérdidas seguidas; máx. 8 operaciones/h y 5 pérdidas/h; salida al cierre de la M5 siguiente; tope duro diario -$60; 1 contrato.',
+    config: {
+      ...TODAS,
+      pattern: 'barrido_a_favor',
+      patternTimeframe: 'm15',
+      direction: 'H1',
+      emaFilter: 'ninguno',
+      minFavor: 1,
+      h1NoContra: 1,
+      avoidLongAfterBearishSweep: 0,
+      onePerM15: 1,
+      maxSession: 0,
+      maxDay: 3,
+      lossSession: 0,
+      lossDay: 60,
+      maxOpsH1: 8,
+      maxLossH1: 5,
+      maxConsecLoss: 2,
+    },
+  },
+  {
+    id: 'u1',
+    name: 'Todas · Trampa 2: H1 fuerte + 1.ª M1 en contra, SL fijo 15 (mejor neto)',
+    family: 'Todas',
+    rule: 'Sin restricción de sesión u horario; H1 fuerte cerrada (cuerpo >= 50% del rango y cierre en el 25% extremo); primera M1 en la dirección de la H1 que cierra inversa devolviendo al menos el 50% de su rango; entrada al cierre de esa M1; SL fijo 15 ticks; salida al cierre de la primera M5; sin filtros EMA/H1/diarios ni topes de cuenta; tope duro diario -$60; 1 contrato.',
+    bestConfig: 'Trampa 2 (mejor neto): H1 fuerte (cuerpo >= 50% del rango, cierre en el 25% extremo) + primera M1 en dirección de la H1 que cierra inversa devolviendo >= 50% de su rango; entrada al cierre de esa M1; stop fijo 15 ticks; salida al cierre de la primera M5; sin filtros de EMA, H1, perfil ni diario; maxSession/maxDay/lossSession/maxOpsH1/maxLossH1/maxConsecLoss desactivados; tope duro diario -$60; un contrato.',
+    config: {
+      ...TODAS,
+      pattern: 'trampa2',
+      patternTimeframe: 'm5',
+      direction: 'H1',
+      emaFilter: 'ninguno',
+      minFavor: 0,
+      h1NoContra: 0,
+      avoidLongAfterBearishSweep: 0,
+      onePerM15: 0,
+      maxSession: 0,
+      maxDay: 0,
+      lossSession: 0,
+      lossDay: 60,
+      maxOpsH1: 0,
+      maxLossH1: 0,
+      maxConsecLoss: 0,
+      stopMode: 'fijo',
+      stop: 15,
+      target: 40,
+      hold: 120,
+      exitMode: 'siguiente_vela',
+      slippage: 0,
     },
   },
 ];
@@ -362,17 +448,23 @@ export function runBacktestLeaderboard(
   for (const { def, report } of runs) {
     const s = report.summary;
     if (s.trades < minTrades) continue;
+    const dayPnl = new Map<string, number>();
+    for (const t of report.trades) dayPnl.set(t.marketDate, (dayPnl.get(t.marketDate) ?? 0) + t.netPnl);
+    const worstDay = dayPnl.size > 0 ? round2(Math.min(...dayPnl.values())) : 0;
     candidates.push({
       rank: 0,
       id: def.id,
       name: def.name,
       family: def.family,
       rule: def.rule,
+      bestConfig: def.bestConfig,
+      config: { ...M5_BASE, ...def.config },
       trades: s.trades,
       winRate: s.winRate,
       profitFactor: s.profitFactor,
       netPnl: s.netPnl,
       maxDrawdown: s.maxDrawdown,
+      worstDay,
       avgDurationMin: s.avgDurationMin,
       days: s.days,
       netPerDay: s.days > 0 ? round2(s.netPnl / s.days) : null,

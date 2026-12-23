@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Comprobacion del motor de backtest.
  *
  *   npx tsx scripts/prueba-backtest.ts
@@ -16,7 +16,7 @@ process.env.JOURNAL_DB = join(mkdtempSync(join(tmpdir(), 'tj-backtest-')), 'prue
 
 const { db } = await import('../src/db/index.js');
 const { runBacktest, backtestCandles } = await import('../src/domain/backtest.js');
-const { runBacktestLeaderboard } = await import('../src/domain/backtestLeaderboard.js');
+const { runBacktestLeaderboard, BACKTEST_RANKING_STRATEGIES } = await import('../src/domain/backtestLeaderboard.js');
 
 let fallos = 0;
 function check(nombre: string, cond: boolean, extra = '') {
@@ -491,9 +491,20 @@ const SYM = 'MNQZ26';
   const netos = r.rows.map((x) => x.netPnl);
   const ordenado = netos.every((v, i) => i === 0 || v <= netos[i - 1]!);
   const rangos = r.rows.every((x, i) => x.rank === i + 1);
-  check('escenario 10: el ranking corre las 31 variantes de regla', r.tested === 31, JSON.stringify({ tested: r.tested, ranked: r.ranked }));
+  check('escenario 10: el ranking corre las 34 variantes de regla', r.tested === 34, JSON.stringify({ tested: r.tested, ranked: r.ranked }));
+  check(
+    'escenario 10: las variantes de trampa 2 traen configuracion idonea',
+    BACKTEST_RANKING_STRATEGIES.filter((s) => s.id.startsWith('u')).every((s) => typeof s.bestConfig === 'string' && s.bestConfig.length > 0),
+    JSON.stringify(BACKTEST_RANKING_STRATEGIES.filter((s) => s.id.startsWith('u')).map((s) => s.id)),
+  );
+  check(
+    'escenario 10: todas las variantes llevan tope diario duro de 60 USD como maximo',
+    BACKTEST_RANKING_STRATEGIES.every((s) => s.config.lossDay === undefined || s.config.lossDay === 60) &&
+      ['n1', 'n3', 'n6', 't1', 'u1', 'd1', 'f1'].every((id) => BACKTEST_RANKING_STRATEGIES.find((s) => s.id === id)?.config.lossDay === 60) &&
+      BACKTEST_RANKING_STRATEGIES.every((s) => s.id !== 'u2' && s.id !== 'u3'),
+  );
   check('escenario 10: devuelve como máximo el top pedido y ordenado por neto', r.rows.length <= 5 && ordenado && rangos, JSON.stringify(netos));
-  check('escenario 10: cada fila trae la regla, drawdown y tiempo', r.rows.every((x) => x.name.length > 0 && x.rule.length > 0 && x.maxDrawdown >= 0 && x.avgDurationMin !== undefined));
+  check('escenario 10: cada fila trae la regla, drawdown, peor dia, tiempo y configuracion re-ejecutable', r.rows.every((x) => x.name.length > 0 && x.rule.length > 0 && x.maxDrawdown >= 0 && Number.isFinite(x.worstDay) && x.worstDay >= -200.01 && x.avgDurationMin !== undefined && typeof x.config === 'object' && x.config !== null && 'pattern' in x.config));
 }
 
 // --- Escenario 11: vela diaria, direccion automatica y patrones a favor -----
@@ -925,6 +936,350 @@ const SYM = 'MNQZ26';
       operacion.poc !== null &&
       operacion.label.includes('entrada→salida'),
     JSON.stringify(operacion),
+  );
+}
+
+// --- Escenario 16: el tope diario es duro y corta exactamente en -200 ------
+{
+  const S = 'MNQH27';
+  const day = 20;
+  bucket(S, ny(day, 20, 0), 101, 101.1, 100.4, 100.5);
+  bucket(S, ny(day, 20, 5), 100.5, 100.6, 99.9, 100);
+  bucket(S, ny(day, 20, 10), 100, 100.1, 99.4, 99.5);
+  // Entrada short 20:15 a 99,5; stop a 20 ticks (104,5): bruto -10, neto -12.
+  bucket(S, ny(day, 20, 15), 99.5, 105, 95, 99);
+  // Señales posteriores del mismo día: deben quedar bloqueadas tras el tope.
+  bucket(S, ny(day, 20, 20), 99, 99.1, 98.4, 98.5);
+  bucket(S, ny(day, 20, 25), 98.5, 98.6, 97.9, 98);
+  bucket(S, ny(day, 20, 30), 98, 98.1, 97.4, 97.5);
+
+  const r = runBacktest(S, {
+    from: '2026-12-21',
+    to: '2026-12-21',
+    session: 'ASIA',
+    fromTime: '20:00',
+    toTime: '21:00',
+    direction: 'SHORT',
+    pattern: 'tres_bajistas',
+    target: '40',
+    stop: '20',
+    hold: '30',
+    commission: '2',
+    lossDay: '8',
+    maxSession: '0',
+    maxDay: '0',
+  });
+
+  const t = r.trades[0];
+  check(
+    'escenario 16: la operacion que cruza el tope se marca y queda una sola',
+    r.trades.length === 1 && r.summary.clipped === 1 && t?.clipped === true && r.skipped.limits > 0,
+    JSON.stringify({ trades: r.trades.length, clipped: r.summary.clipped, limits: r.skipped.limits }),
+  );
+  check(
+    'escenario 16: cierra exactamente en -8 neto, sin deslizamiento',
+    t?.netPnl === -8 && t.grossPnl === -6 && t.commission === 2 && t.exitPrice === 102.5,
+    JSON.stringify({ net: t?.netPnl, gross: t?.grossPnl, commission: t?.commission, exit: t?.exitPrice }),
+  );
+}
+
+// --- Escenario 17: un solo intento por vela de 15 minutos ------------------
+{
+  const S = 'MNQJ27';
+  const day = 21;
+  for (let k = 0; k < 8; k++) {
+    const o = 101 - k * 0.5;
+    bucket(S, ny(day, 20, k * 5), o, o + 0.1, o - 0.5, o - 0.4);
+  }
+
+  const r = runBacktest(S, {
+    from: '2026-12-22',
+    to: '2026-12-22',
+    session: 'ASIA',
+    fromTime: '20:00',
+    toTime: '21:00',
+    direction: 'SHORT',
+    pattern: 'tres_bajistas',
+    exitMode: 'siguiente_vela',
+    commission: '0',
+    onePerM15: '1',
+    maxSession: '0',
+    maxDay: '0',
+    lossDay: '0',
+  });
+
+  const entradas = r.trades.map((x) => x.entryTs);
+  check(
+    'escenario 17: como maximo una entrada por M15',
+    r.trades.length === 2 &&
+      entradas[0] === ny(day, 20, 15) &&
+      entradas[1] === ny(day, 20, 30) &&
+      r.skipped.limits > 0,
+    JSON.stringify({ trades: r.trades.length, entradas, limits: r.skipped.limits }),
+  );
+}
+
+// --- Escenario 18: parar la jornada tras dos perdidas consecutivas ---------
+{
+  const S = 'MNQM27';
+  const day = 22;
+  for (let k = 0; k < 8; k++) {
+    const o = 100 + k * 0.5;
+    const c = o + 0.4;
+    bucket(S, ny(day, 20, k * 5), o, c + 0.1, o - 0.1, c);
+  }
+
+  const r = runBacktest(S, {
+    from: '2026-12-23',
+    to: '2026-12-23',
+    session: 'ASIA',
+    fromTime: '20:00',
+    toTime: '21:00',
+    direction: 'SHORT',
+    pattern: 'ninguno',
+    exitMode: 'siguiente_vela',
+    commission: '2',
+    maxConsecLoss: '2',
+    maxSession: '0',
+    maxDay: '0',
+    lossDay: '0',
+  });
+
+  check(
+    'escenario 18: tras 2 perdidas seguidas no se abre la tercera',
+    r.trades.length === 2 &&
+      r.trades.every((x) => x.netPnl < 0) &&
+      r.skipped.limits > 0,
+    JSON.stringify({ trades: r.trades.length, nets: r.trades.map((x) => x.netPnl), limits: r.skipped.limits }),
+  );
+}
+
+// --- Escenario 19: patron M15 causal y filtro de barrido bajista -----------
+{
+  const S = 'MNQU27';
+  const day = 23;
+  // M15 20:00-20:15: min 99, max 101. M15 20:15-20:30: barre el minimo 99 y
+  // cierra en 100,5 por encima de 99: barrido_alcista.
+  bucket(S, ny(day, 20, 0), 100, 101, 99.5, 100);
+  bucket(S, ny(day, 20, 5), 100, 100.8, 99.2, 100.2);
+  bucket(S, ny(day, 20, 10), 100.2, 101, 99, 100);
+  bucket(S, ny(day, 20, 15), 100, 100.6, 99.5, 100.2);
+  bucket(S, ny(day, 20, 20), 100.2, 100.5, 99.8, 100.3);
+  bucket(S, ny(day, 20, 25), 100.3, 100.7, 98, 100.5);
+  bucket(S, ny(day, 20, 30), 100.5, 101, 100.4, 100.8);
+
+  const base = {
+    from: '2026-12-24',
+    to: '2026-12-24',
+    session: 'ASIA' as const,
+    fromTime: '20:00',
+    toTime: '21:00',
+    direction: 'LONG' as const,
+    pattern: 'barrido_a_favor',
+    patternTimeframe: 'm15' as const,
+    exitMode: 'siguiente_vela' as const,
+    commission: '0',
+    maxSession: '0',
+    maxDay: '0',
+    lossDay: '0',
+  };
+  const largo = runBacktest(S, base);
+  const corto = runBacktest(S, { ...base, direction: 'SHORT' });
+  check(
+    'escenario 19: el barrido alcista M15 solo entra largo al cerrar la vela M15',
+    largo.trades.length === 1 &&
+      largo.trades[0]?.entryTs === ny(day, 20, 30) &&
+      largo.trades[0]?.direction === 'LONG',
+    JSON.stringify({ trades: largo.trades.length, entry: largo.trades[0]?.entryTs }),
+  );
+  check(
+    'escenario 19: el mismo barrido M15 no se usa para entrar corto',
+    corto.trades.length === 0,
+    String(corto.trades.length),
+  );
+
+  const B = 'MNQV27';
+  const dayB = 26;
+  // M15 20:15-20:30 barre el maximo 101 y cierra en 100,5 por debajo: barrido_bajista.
+  bucket(B, ny(dayB, 20, 0), 100, 101, 99.5, 100);
+  bucket(B, ny(dayB, 20, 5), 100, 100.8, 99.2, 100.2);
+  bucket(B, ny(dayB, 20, 10), 100.2, 101, 99, 100);
+  bucket(B, ny(dayB, 20, 15), 100, 101.2, 99.5, 100.5);
+  bucket(B, ny(dayB, 20, 20), 100.5, 101.5, 99.8, 100.8);
+  bucket(B, ny(dayB, 20, 25), 100.8, 102, 100, 100.5);
+  bucket(B, ny(dayB, 20, 30), 100.5, 101, 100.4, 100.8);
+
+  const bearBase = {
+    from: '2026-12-27',
+    to: '2026-12-27',
+    session: 'ASIA' as const,
+    fromTime: '20:00',
+    toTime: '21:00',
+    direction: 'LONG' as const,
+    pattern: 'barrido_bajista',
+    patternTimeframe: 'm15' as const,
+    exitMode: 'siguiente_vela' as const,
+    commission: '0',
+    maxSession: '0',
+    maxDay: '0',
+    lossDay: '0',
+  };
+  const permitido = runBacktest(B, bearBase);
+  const evitado = runBacktest(B, { ...bearBase, avoidLongAfterBearishSweep: '1' });
+  check(
+    'escenario 19: no comprar tras barrido bajista M15 descarta el largo',
+    permitido.trades.length === 1 && evitado.trades.length === 0,
+    JSON.stringify({ permitido: permitido.trades.length, evitado: evitado.trades.length }),
+  );
+}
+
+// --- Escenario 20: topes por hora de reloj ---------------------------------
+{
+  const S = 'MNQX27';
+  const day = 27;
+  for (let k = 0; k < 8; k++) {
+    const o = 100 + k * 0.5;
+    const c = o + 0.4;
+    bucket(S, ny(day, 20, k * 5), o, c + 0.1, o - 0.1, c);
+  }
+
+  const base = {
+    from: '2026-12-28',
+    to: '2026-12-28',
+    session: 'ASIA' as const,
+    fromTime: '20:00',
+    toTime: '21:00',
+    direction: 'SHORT' as const,
+    pattern: 'ninguno',
+    exitMode: 'siguiente_vela' as const,
+    commission: '2',
+    maxSession: '0',
+    maxDay: '0',
+    lossDay: '0',
+    maxConsecLoss: '0',
+  };
+  const ops = runBacktest(S, { ...base, maxOpsH1: '2' });
+  const perdidas = runBacktest(S, { ...base, maxLossH1: '1' });
+  check(
+    'escenario 20: maximo de operaciones por hora frena la tercera',
+    ops.trades.length === 2 && ops.skipped.limits > 0,
+    JSON.stringify({ trades: ops.trades.length, limits: ops.skipped.limits }),
+  );
+  check(
+    'escenario 20: maximo de perdidas por hora frena tras la primera',
+    perdidas.trades.length === 1 && perdidas.skipped.limits > 0,
+    JSON.stringify({ trades: perdidas.trades.length, limits: perdidas.skipped.limits }),
+  );
+}
+
+// --- Escenario 21: trampa 2, entrada al cierre de la primera M1 y salida al cierre de la primera M5 -------
+{
+  const S = 'MNQZ27';
+  const day = 29;
+  const m5 = (ts: number, o: number, h: number, l: number, c: number) => bucket(S, ts, o, h, l, c);
+
+  // H1 20:00-20:55 fuerte alcista: cuerpo 1,2 sobre rango 1,5 y cierre en el extremo alto.
+  for (let k = 0; k < 12; k++) m5(ny(day, 20, k * 5), 100, 101.3, 99.8, 101.2);
+
+  // Primera M1 de las 21:00: arranca alcista, cierra bajista y devuelve el 50% del rango desde el maximo al cierre.
+  // M5 21:00 cierra en 101,5; stop fijo 15 ticks = 97,25 y las M1 siguientes no lo tocan.
+  bucket(
+    S,
+    ny(day, 21, 0),
+    0,
+    0,
+    0,
+    0,
+    [
+      [101.2, 102.0, 100.9, 101.0],
+      [101.0, 101.4, 100.9, 101.2],
+      [101.2, 101.4, 100.9, 101.3],
+      [101.3, 101.4, 100.9, 101.4],
+      [101.4, 101.5, 100.9, 101.5],
+    ],
+  );
+
+  // H1 21:00-21:55 fuerte alcista: abre en 101,2 (apertura de la M5 21:00) y cierra en 102,7.
+  for (let k = 1; k < 12; k++) {
+    const o = 101.5 + k * 0.1;
+    m5(ny(day, 21, k * 5), o, o + 0.2, o - 0.2, o + 0.1);
+  }
+
+  // Primera M1 de las 22:00: larga en direccion de H1, cierra bajista y devuelve al menos el 50%.
+  // El stop de 15 ticks es 98,65; la M1 22:01 baja hasta 98,0 y gatilla el stop.
+  bucket(
+    S,
+    ny(day, 22, 0),
+    0,
+    0,
+    0,
+    0,
+    [
+      [102.6, 103.2, 102.5, 102.4],
+      [102.4, 102.5, 98.0, 102.4],
+      [102.4, 102.5, 102.3, 102.4],
+      [102.4, 102.5, 102.3, 102.4],
+      [102.4, 102.5, 102.3, 102.4],
+    ],
+  );
+
+  const r = runBacktest(S, {
+    from: '2026-12-30',
+    to: '2026-12-30',
+    session: 'TODAS',
+    direction: 'H1',
+    pattern: 'trampa2',
+    stopMode: 'fijo',
+    stop: 15,
+    target: 40,
+    hold: 120,
+    exitMode: 'siguiente_vela',
+    commission: '0',
+    slippage: '0',
+    lossDay: 200,
+    maxSession: 0,
+    maxDay: 0,
+    lossSession: 0,
+    maxOpsH1: 0,
+    maxLossH1: 0,
+    maxConsecLoss: 0,
+  });
+
+  check(
+    'escenario 21: dos senales de trampa 2 (una por H1 fuerte)',
+    r.summary.signals === 2 && r.trades.length === 2,
+    JSON.stringify({ signals: r.summary.signals, trades: r.trades.length }),
+  );
+
+  const t1 = r.trades[0];
+  check(
+    'escenario 21: primera operacion entra al cierre de la M1 y sale al cierre de la primera M5',
+    t1?.entryTs === ny(day, 21, 1) &&
+      t1?.exitTs === ny(day, 21, 5) &&
+      t1?.entryPrice === 101 &&
+      t1?.exitPrice === 101.5 &&
+      t1?.exitReason === 'cierre_m5' &&
+      t1?.netPnl === 1,
+    JSON.stringify({ first: t1 }),
+  );
+
+  const t2 = r.trades[1];
+  check(
+    'escenario 21: segunda operacion sale por stop de la primera M1 despues de la senal',
+    t2?.entryTs === ny(day, 22, 1) &&
+      t2?.exitTs === ny(day, 22, 2) &&
+      t2?.entryPrice === 102.4 &&
+      t2?.stopPrice === 98.65 &&
+      t2?.exitPrice === 98.65 &&
+      t2?.exitReason === 'stop' &&
+      t2?.netPnl === -7.5,
+    JSON.stringify({ second: t2 }),
+  );
+
+  check(
+    'escenario 21: sin cortes por tope diario y neto -6,50',
+    r.summary.clipped === 0 && r.summary.netPnl === -6.5,
+    JSON.stringify({ net: r.summary.netPnl, clipped: r.summary.clipped }),
   );
 }
 
